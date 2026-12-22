@@ -3,7 +3,7 @@
   <div class="panel-head">
     <div class="panel-top">
       <div class="panel-id">
-        <span class="mono">{{$i.ID}}</span>
+        <span class="mono">{{$i.ID}}</span>{{template "copyBtn" $i.ID}}
         <span class="badge {{statusClass $i.Status}}"><i></i>{{statusLabel $i.Status}}</span>
         <span class="prio {{priorityClass $i.Priority}}">{{priorityLabel $i.Priority}}</span>
         <span class="type-tag">{{typeLabel $i.Type}}</span>

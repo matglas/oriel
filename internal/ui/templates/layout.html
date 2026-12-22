@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark">
-<title>{{.Title}} · oriel</title>
+<title>{{.Title}}{{if and .Project (ne .Title .Project.Name)}} · {{.Project.Name}}{{end}} · oriel</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/assets/styles.css">
 <script src="/assets/app.js" defer></script>
@@ -73,3 +73,5 @@
 {{end}}
 
 {{define "badge"}}<span class="badge {{statusClass .}}"><i></i>{{statusLabel .}}</span>{{end}}
+
+{{define "copyBtn"}}<button class="copy-btn" type="button" data-copy="{{.}}" aria-label="Copy bead reference {{.}}" title="Copy reference"><svg class="icon-copy" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="5" y="5" width="9" height="9" rx="1.5"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2H3.5A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5"/></svg><svg class="icon-check" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.5"/></svg></button>{{end}}

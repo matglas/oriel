@@ -21,7 +21,7 @@
         {{range .Issues}}
         {{$blocked := index $.Snap.BlockedBy .ID}}
         <tr class="issue-row" data-href="/p/{{$.Project.ID}}/issues/{{.ID}}" data-title="{{.ID}} {{.Title}}">
-          <td class="col-id"><a class="row-link mono" href="/p/{{$.Project.ID}}/issues/{{.ID}}" data-panel-link>{{.ID}}</a></td>
+          <td class="col-id"><span class="id-cell"><a class="row-link mono" href="/p/{{$.Project.ID}}/issues/{{.ID}}" data-panel-link>{{.ID}}</a>{{template "copyBtn" .ID}}</span></td>
           <td class="col-title">
             <a class="title-link" href="/p/{{$.Project.ID}}/issues/{{.ID}}" data-panel-link>{{.Title}}</a>
             {{if or .Labels .Parent}}<div class="row-sub">{{if .Parent}}<span class="mono dim">parent {{.Parent}}</span>{{end}}{{range .Labels}}<span class="chip tiny">{{.}}</span>{{end}}</div>{{end}}

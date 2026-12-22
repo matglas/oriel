@@ -206,19 +206,12 @@ func (s *Service) Snapshot(ctx context.Context, id string) (*model.Snapshot, err
 
 	e.mu.Lock()
 	if e.snap != nil {
-		if time.Since(e.at) > s.TTL && !e.refreshing {
-			e.refreshing = true
-			go func() {
-				bg, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-				defer cancel()
-				_, _ = s.refreshNow(bg, id)
-				e.mu.Lock()
-				e.refreshing = false
-				e.mu.Unlock()
-			}()
-		}
+		stale := time.Since(e.at) > s.TTL
 		snap := e.snap
 		e.mu.Unlock()
+		if stale {
+			s.kickRefresh(id)
+		}
 		return snap, nil
 	}
 	if e.loading != nil {
@@ -787,8 +780,54 @@ func (s *Service) Version(ctx context.Context) string {
 	return v
 }
 
-// Cards returns home-page cards. Snapshots load in parallel; a failing
-// project becomes an error card instead of failing the whole page.
+// kickRefresh starts one background snapshot load or refresh for a project.
+// Concurrent callers are collapsed onto the in-flight refresh.
+func (s *Service) kickRefresh(id string) {
+	e := s.entry(id)
+	e.mu.Lock()
+	if e.refreshing {
+		e.mu.Unlock()
+		return
+	}
+	e.refreshing = true
+	e.mu.Unlock()
+	go func() {
+		bg, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_, _ = s.refreshNow(bg, id)
+		e.mu.Lock()
+		e.refreshing = false
+		e.mu.Unlock()
+	}()
+}
+
+// snapshotCached returns the cached snapshot without waiting on bd. A missing
+// or stale snapshot triggers a background load or refresh. The loading result
+// is true when no snapshot (or error) is available yet.
+func (s *Service) snapshotCached(id string) (snap *model.Snapshot, err error, loading bool) {
+	if _, ok := s.Reg.Get(id); !ok {
+		return nil, fmt.Errorf("no project with id %q", id), false
+	}
+	e := s.entry(id)
+	e.mu.Lock()
+	snap = e.snap
+	err = e.err
+	stale := snap == nil || time.Since(e.at) > s.TTL
+	e.mu.Unlock()
+	if stale {
+		s.kickRefresh(id)
+	}
+	if snap != nil {
+		return snap, nil, false
+	}
+	if err != nil {
+		return nil, err, false
+	}
+	return nil, nil, true
+}
+
+// Cards returns home-page cards from cached snapshots only, kicking off
+// background reads for cold or stale projects so the page never waits on bd.
 func (s *Service) Cards(ctx context.Context) []model.ProjectCard {
 	ps := s.Reg.List()
 	cards := make([]model.ProjectCard, len(ps))
@@ -799,11 +838,14 @@ func (s *Service) Cards(ctx context.Context) []model.ProjectCard {
 		go func() {
 			defer wg.Done()
 			card := model.ProjectCard{Project: ps[i]}
-			snap, err := s.Snapshot(ctx, ps[i].ID)
-			if err != nil {
+			snap, err, loading := s.snapshotCached(ps[i].ID)
+			switch {
+			case err != nil:
 				card.Error = err.Error()
-			} else {
+			case snap != nil:
 				card.Snapshot = snap
+			default:
+				card.Loading = loading
 			}
 			cards[i] = card
 		}()

@@ -22,7 +22,7 @@
 <div class="cards project-cards">
   {{range .Cards}}
   {{$p := .Project}}
-  <article class="card project-card">
+  <article class="card project-card"{{if .Loading}} data-loading="1"{{end}}>
     <div class="card-head">
       <div>
         <h2><a href="/p/{{$p.ID}}">{{$p.Name}}</a>{{if $p.Pinned}} <span class="chip c-warn">pinned</span>{{end}}</h2>
@@ -36,6 +36,9 @@
       <form method="post" action="/projects/remove"><input type="hidden" name="id" value="{{$p.ID}}"><button class="btn danger" type="submit" data-confirm="Remove {{$p.Name}} from oriel? Project files on disk are not touched.">Remove</button></form>
     </div>
     {{else}}
+    {{if .Loading}}
+    <p class="muted card-loading">Reading issues in the background…</p>
+    {{end}}
     {{with .Snapshot}}
     <div class="stat-strip">
       <div class="stat"><span class="k">open</span><strong>{{.Summary.Open}}</strong></div>

@@ -11,6 +11,11 @@
   function $(sel, root) { return (root || document).querySelector(sel); }
   function $all(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
 
+  /* ---------- auto-refresh while home cards are still loading ---------- */
+  if (document.querySelector('[data-loading="1"]')) {
+    setTimeout(function () { window.location.reload(); }, 2000);
+  }
+
   /* ---------- confirmations ---------- */
   document.addEventListener('click', function (ev) {
     var el = ev.target.closest('[data-confirm]');
@@ -18,6 +23,52 @@
       ev.preventDefault();
       ev.stopPropagation();
     }
+  });
+
+  /* ---------- copy bead reference ---------- */
+  function fallbackCopy(text) {
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '-1000px';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) {}
+    document.body.removeChild(ta);
+    return ok;
+  }
+
+  function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+      return navigator.clipboard.writeText(text).catch(function () {
+        if (!fallbackCopy(text)) throw new Error('copy failed');
+      });
+    }
+    return fallbackCopy(text) ? Promise.resolve() : Promise.reject(new Error('copy failed'));
+  }
+
+  document.addEventListener('click', function (ev) {
+    var btn = ev.target.closest('[data-copy]');
+    if (!btn) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    ev.stopImmediatePropagation();
+    var text = btn.getAttribute('data-copy') || '';
+    copyText(text).then(function () {
+      btn.classList.add('copied');
+      var prevTitle = btn.getAttribute('title');
+      btn.setAttribute('title', 'Copied');
+      clearTimeout(btn._copyTimer);
+      btn._copyTimer = setTimeout(function () {
+        btn.classList.remove('copied');
+        if (prevTitle !== null) btn.setAttribute('title', prevTitle);
+      }, 1400);
+    }).catch(function () {
+      /* Leave the icon unchanged when the clipboard is unavailable. */
+    });
   });
 
   /* ---------- issue filters (partial swap) ---------- */

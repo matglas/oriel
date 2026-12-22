@@ -1,9 +1,15 @@
 package service
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/matglas/oriel/internal/bd"
 	"github.com/matglas/oriel/internal/model"
+	"github.com/matglas/oriel/internal/projects"
 )
 
 func TestBuildSnapshotDerivesGraph(t *testing.T) {
@@ -89,5 +95,37 @@ func TestComputedSummaryFallback(t *testing.T) {
 	}
 	if snap.ReadyIDs["b"] {
 		t.Fatal("in_progress must not be ready")
+	}
+}
+
+func TestCardsDoNotWaitForSlowBD(t *testing.T) {
+	root := t.TempDir()
+	proj := filepath.Join(root, "Projects", "demo")
+	if err := os.MkdirAll(filepath.Join(proj, ".beads"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(proj, ".beads", "metadata.json"), []byte(`{}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(root, "slow-bd")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nsleep 2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	reg, err := projects.Open(filepath.Join(root, "registry.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.Add(proj); err != nil {
+		t.Fatal(err)
+	}
+	svc := New(reg, bd.New(bin), []string{filepath.Join(root, "Projects")})
+
+	start := time.Now()
+	cards := svc.Cards(context.Background())
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("Cards blocked for %v on a slow bd", elapsed)
+	}
+	if len(cards) != 1 || !cards[0].Loading {
+		t.Fatalf("expected one loading card, got %+v", cards)
 	}
 }

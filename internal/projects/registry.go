@@ -237,9 +237,14 @@ func (r *Registry) saveLocked() error {
 	return os.Rename(tmpName, r.path)
 }
 
+// maxDiscoverDepth is how many directory levels below a scan root are walked;
+// the root itself is depth 0.
+const maxDiscoverDepth = 4
+
 // Discover walks the given roots looking for folders that contain
-// .beads/metadata.json. It stops descending once it finds a project and skips
-// common dependency / metadata directories.
+// .beads/metadata.json. It also descends into Beads project folders so nested
+// projects (for example a repo with sub-projects that each have their own
+// .beads) are found, while skipping common dependency / metadata directories.
 func Discover(roots []string, registered []model.Project) []model.Discovered {
 	known := map[string]bool{}
 	for _, p := range registered {
@@ -255,15 +260,18 @@ func Discover(roots []string, registered []model.Project) []model.Discovered {
 		}
 		var walk func(dir string, depth int)
 		walk = func(dir string, depth int) {
-			if depth > 3 {
+			if depth > maxDiscoverDepth {
+				return
+			}
+			if depth > 0 && isGitWorktree(dir) {
 				return
 			}
 			entries, err := os.ReadDir(dir)
 			if err != nil {
 				return
 			}
-			// If this directory is a Beads project, record it and do not
-			// descend into its own nested folders.
+			// Record this directory if it is a Beads project, but keep
+			// descending so nested projects are discovered too.
 			if containsBeads(dir) {
 				if !seen[dir] {
 					seen[dir] = true
@@ -273,7 +281,6 @@ func Discover(roots []string, registered []model.Project) []model.Discovered {
 						Registered: known[dir],
 					})
 				}
-				return
 			}
 			for _, e := range entries {
 				if !e.IsDir() {
@@ -297,6 +304,14 @@ func Discover(roots []string, registered []model.Project) []model.Discovered {
 func containsBeads(dir string) bool {
 	_, err := os.Stat(filepath.Join(dir, ".beads", "metadata.json"))
 	return err == nil
+}
+
+// isGitWorktree reports whether dir is a linked git worktree: its .git entry
+// is a file pointing at the main repository's gitdir, unlike a regular checkout
+// where .git is a directory.
+func isGitWorktree(dir string) bool {
+	info, err := os.Stat(filepath.Join(dir, ".git"))
+	return err == nil && !info.IsDir()
 }
 
 func skipDir(name string) bool {

@@ -185,6 +185,7 @@ type ProjectCard struct {
 	Project  Project   `json:"project"`
 	Snapshot *Snapshot `json:"snapshot,omitempty"`
 	Error    string    `json:"error,omitempty"`
+	Loading  bool      `json:"loading,omitempty"`
 }
 
 // Discovered is a Beads project folder found under a configured root.

@@ -204,6 +204,22 @@ func TestIssueDetailPanelAndHistory(t *testing.T) {
 	}
 }
 
+func TestCopyBeadReferenceControls(t *testing.T) {
+	e := setup(t)
+	_, issues := get(t, e, "/p/demo/issues")
+	if !strings.Contains(issues, `data-copy="p-1"`) || !strings.Contains(issues, `aria-label="Copy bead reference p-1"`) {
+		t.Error("issues page missing copy button for bead reference")
+	}
+	_, panel := get(t, e, "/p/demo/issues/p-1?panel=1")
+	if !strings.Contains(panel, `data-copy="p-1"`) {
+		t.Error("detail panel missing copy button for bead reference")
+	}
+	_, detail := get(t, e, "/p/demo/issues/p-1")
+	if !strings.Contains(detail, `data-copy="p-1"`) {
+		t.Error("detail page missing copy button for bead reference")
+	}
+}
+
 func TestIssueFiltersAndPartial(t *testing.T) {
 	e := setup(t)
 	res, body := get(t, e, "/p/demo/issues?partial=1")

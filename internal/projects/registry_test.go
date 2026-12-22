@@ -96,11 +96,23 @@ func TestIDCollisionGetsSuffix(t *testing.T) {
 func TestDiscover(t *testing.T) {
 	root := t.TempDir()
 	makeProject(t, root, "alpha")
+	// A Beads project nested inside another project folder must still be found.
+	makeProject(t, filepath.Join(root, "alpha"), "alpha-sub")
 	makeProject(t, filepath.Join(root, "group"), "beta")
 	if err := os.MkdirAll(filepath.Join(root, "node_modules", "pkg", ".beads"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	_ = os.WriteFile(filepath.Join(root, "node_modules", "pkg", ".beads", "metadata.json"), []byte("{}"), 0o644)
+
+	// Depth 4 below the root is the limit; depth 5 is ignored.
+	makeProject(t, root, filepath.Join("l1", "l2", "l3", "level4"))
+	makeProject(t, root, filepath.Join("l1", "l2", "l3", "level4", "level5"))
+	// Linked git worktrees are ignored even if they contain .beads.
+	wt := filepath.Join(root, "wt")
+	makeProject(t, root, "wt")
+	if err := os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: /tmp/main/.git/worktrees/wt\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	registered, _ := Open(filepath.Join(t.TempDir(), "r.json"))
 	alpha := makeProject(t, root, "alpha2")
@@ -114,11 +126,23 @@ func TestDiscover(t *testing.T) {
 	if _, ok := names["alpha"]; !ok {
 		t.Fatalf("alpha not discovered: %+v", found)
 	}
+	if _, ok := names["alpha-sub"]; !ok {
+		t.Fatalf("nested project alpha-sub not discovered: %+v", found)
+	}
 	if _, ok := names["beta"]; !ok {
 		t.Fatalf("beta not discovered: %+v", found)
 	}
 	if ro, ok := names["alpha2"]; !ok || !ro {
 		t.Fatalf("alpha2 should be discovered and marked registered: %+v", found)
+	}
+	if _, ok := names["level4"]; !ok {
+		t.Fatalf("depth-4 project not discovered: %+v", found)
+	}
+	if _, ok := names["level5"]; ok {
+		t.Fatalf("depth-5 project must be ignored: %+v", found)
+	}
+	if _, ok := names["wt"]; ok {
+		t.Fatalf("git worktree must be ignored: %+v", found)
 	}
 	if _, ok := names["pkg"]; ok {
 		t.Fatalf("node_modules must be skipped: %+v", found)

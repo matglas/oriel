@@ -1,0 +1,38 @@
+{{template "head" .}}{{template "topbar" .}}
+{{$p := .Project}}
+<div class="crumbs"><a href="/">Projects</a> <span>/</span> <a href="/p/{{$p.ID}}">{{$p.Name}}</a> <span>/</span> <span>Memories</span></div>
+<div class="page-head">
+  <div>
+    <h1>Memories</h1>
+    <p class="sub">{{$p.Name}} · persistent knowledge from <code>bd memories --json</code> · cached briefly</p>
+  </div>
+  <div class="head-badges">
+    <span class="chip">read-only</span>
+    <form method="post" action="/p/{{$p.ID}}/refresh"><button class="btn" type="submit">Refresh</button></form>
+  </div>
+</div>
+
+<form class="filters" method="get" action="/p/{{$p.ID}}/memories">
+  <label class="field field-q"><span>search</span>
+    <input type="search" name="q" value="{{.Query}}" placeholder="key or text…" autocomplete="off">
+  </label>
+  <button class="btn" type="submit">Search</button>
+  {{if .Query}}<a class="btn" href="/p/{{$p.ID}}/memories">Clear</a>{{end}}
+</form>
+
+{{if .Memories}}
+<div class="memory-grid">
+  {{range .Memories}}
+  <article class="card memory-card">
+    <h3 class="mono">{{.Key}}</h3>
+    <div class="md">{{markdown .Text}}</div>
+  </article>
+  {{end}}
+</div>
+{{else}}
+<div class="empty">
+  <p class="empty-title">{{if .Query}}No matching memories{{else}}No memories{{end}}</p>
+  <p>{{if .Query}}Try a different search term.{{else}}This project has no entries from <code>bd memories</code>.{{end}}</p>
+</div>
+{{end}}
+{{template "foot" .}}

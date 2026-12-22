@@ -1,0 +1,132 @@
+{{template "head" .}}{{template "topbar" .}}
+{{$p := .Project}}
+<div class="crumbs"><a href="/">Projects</a> <span>/</span> <span>{{$p.Name}}</span></div>
+<div class="page-head">
+  <div>
+    <h1>{{$p.Name}} {{if $p.Pinned}}<span class="chip c-warn">pinned</span>{{end}}</h1>
+    <p class="sub"><span class="mono">{{$p.Path}}</span> · {{.Snap.Summary.Total}} issues · refreshed {{.Age}}</p>
+  </div>
+  <div class="head-badges">
+    <span class="chip">read-only</span>
+    <span class="chip c-net">bd {{.BDVersion}}</span>
+    <form method="post" action="/p/{{$p.ID}}/refresh"><button class="btn" type="submit">Refresh</button></form>
+  </div>
+</div>
+{{if .Error}}<div class="banner danger"><strong>Refresh failed.</strong> {{.Error}} — showing the last good snapshot.</div>{{end}}
+{{if .StaleWarn}}<div class="banner warn">{{.StaleWarn}}</div>{{end}}
+
+<div class="cards stat-cards">
+  <div class="card stat-card"><span class="k">total</span><span class="v">{{.Snap.Summary.Total}}</span></div>
+  <div class="card stat-card"><span class="k">open</span><span class="v">{{.Snap.Summary.Open}}</span></div>
+  <div class="card stat-card"><span class="k">ready</span><span class="v good">{{.Snap.Summary.Ready}}</span></div>
+  <div class="card stat-card"><span class="k">in progress</span><span class="v info">{{.Snap.Summary.InProgress}}</span></div>
+  <div class="card stat-card"><span class="k">blocked</span><span class="v bad">{{.Snap.Summary.Blocked}}</span></div>
+  <div class="card stat-card"><span class="k">closed</span><span class="v">{{.Snap.Summary.Closed}}</span></div>
+</div>
+
+<div class="cols">
+  <div class="col-main">
+    <section class="card">
+      <div class="card-head">
+        <h3>Status</h3>
+        <span class="tag">bd status</span>
+      </div>
+      <div class="bars">
+        <div class="bar-row"><span class="bar-label"><span class="badge b-open"><i></i>open</span></span><progress max="100" value="{{pct .Snap.Summary.Open .Snap.Summary.Total}}"></progress><span class="bar-n">{{.Snap.Summary.Open}}</span></div>
+        <div class="bar-row"><span class="bar-label"><span class="badge b-in_progress"><i></i>in progress</span></span><progress max="100" value="{{pct .Snap.Summary.InProgress .Snap.Summary.Total}}"></progress><span class="bar-n">{{.Snap.Summary.InProgress}}</span></div>
+        <div class="bar-row"><span class="bar-label"><span class="badge b-blocked"><i></i>blocked</span></span><progress max="100" value="{{pct .Snap.Summary.Blocked .Snap.Summary.Total}}"></progress><span class="bar-n">{{.Snap.Summary.Blocked}}</span></div>
+        <div class="bar-row"><span class="bar-label"><span class="badge b-deferred"><i></i>deferred</span></span><progress max="100" value="{{pct .Snap.Summary.Deferred .Snap.Summary.Total}}"></progress><span class="bar-n">{{.Snap.Summary.Deferred}}</span></div>
+        <div class="bar-row"><span class="bar-label"><span class="badge b-closed"><i></i>closed</span></span><progress max="100" value="{{pct .Snap.Summary.Closed .Snap.Summary.Total}}"></progress><span class="bar-n">{{.Snap.Summary.Closed}}</span></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h3>Ready now</h3>
+        <a class="more" href="/p/{{$p.ID}}/issues?ready=1">view all →</a>
+      </div>
+      {{if .Ready}}
+      <div class="mini-list">
+        {{range .Ready}}
+        <a class="mini-row" href="/p/{{$p.ID}}/issues/{{.ID}}">
+          <span class="prio {{priorityClass .Priority}}">{{priorityLabel .Priority}}</span>
+          <span class="mono mini-id">{{.ID}}</span>
+          <span class="mini-title">{{.Title}}</span>
+          <span class="badge {{statusClass .Status}}"><i></i>{{statusLabel .Status}}</span>
+        </a>
+        {{end}}
+      </div>
+      {{else}}
+      <p class="muted">Nothing is ready to work right now.</p>
+      {{end}}
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h3>Epics</h3>
+        <a class="more" href="/p/{{$p.ID}}/epics">all epics →</a>
+      </div>
+      {{if .EpicRows}}
+      <div class="epic-list">
+        {{range .EpicRows}}
+        <a class="epic-row" href="/p/{{$p.ID}}/issues/{{.Epic.Epic.ID}}">
+          <div class="epic-head">
+            <span class="prio {{priorityClass .Epic.Epic.Priority}}">{{priorityLabel .Epic.Epic.Priority}}</span>
+            <span class="epic-title">{{.Epic.Epic.Title}}</span>
+            <span class="epic-n">{{.Epic.ClosedChildren}}/{{.Epic.TotalChildren}}</span>
+          </div>
+          <progress max="100" value="{{.Percent}}"></progress>
+        </a>
+        {{end}}
+      </div>
+      {{else}}
+      <p class="muted">No epics in this project.</p>
+      {{end}}
+    </section>
+  </div>
+
+  <div class="col-side">
+    <section class="card">
+      <h3>Priority</h3>
+      <div class="bars compact">
+        {{range .Priority}}
+        <div class="bar-row"><span class="bar-label"><span class="prio {{.Class}}">{{.Label}}</span></span><progress max="100" value="{{.Pct}}"></progress><span class="bar-n">{{.Count}}</span></div>
+        {{end}}
+      </div>
+    </section>
+    <section class="card">
+      <h3>Types</h3>
+      <div class="bars compact">
+        {{range .Types}}
+        <div class="bar-row"><span class="bar-label type-label">{{.Label}}</span><progress max="100" value="{{.Pct}}"></progress><span class="bar-n">{{.Count}}</span></div>
+        {{end}}
+      </div>
+    </section>
+    <section class="card">
+      <h3>Recently updated</h3>
+      <div class="mini-list">
+        {{range .Recent}}
+        <a class="mini-row" href="/p/{{$p.ID}}/issues/{{.ID}}">
+          <span class="mono mini-id">{{.ID}}</span>
+          <span class="mini-title">{{truncate .Title 58}}</span>
+          <span class="mini-time">{{ago .UpdatedAt}}</span>
+        </a>
+        {{end}}
+      </div>
+    </section>
+    <section class="card">
+      <h3>Project</h3>
+      <dl class="kv">
+        <dt>path</dt><dd class="mono">{{$p.Path}}</dd>
+        <dt>registered</dt><dd>{{shortDateT $p.AddedAt}}</dd>
+        <dt>backend</dt><dd>Dolt embedded (via bd)</dd>
+        <dt>read-only</dt><dd>yes — no write endpoints</dd>
+      </dl>
+      <div class="card-actions">
+        <a class="btn" href="/p/{{$p.ID}}/health">Health & lint</a>
+        <a class="btn" href="/p/{{$p.ID}}/memories">Memories</a>
+      </div>
+    </section>
+  </div>
+</div>
+{{template "foot" .}}

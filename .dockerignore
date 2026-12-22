@@ -1,0 +1,16 @@
+.git
+.gitignore
+bin/
+dist/
+data/
+.oriel/
+*.test
+.DS_Store
+.env
+compose.yaml
+Dockerfile
+.dockerignore
+Makefile
+README.md
+docs/
+scripts/

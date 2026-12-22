@@ -1,0 +1,121 @@
+{{template "head" .}}{{template "topbar" .}}
+<div class="page-head">
+  <div>
+    <h1>Projects</h1>
+    <p class="sub">Registered Beads folders. oriel reads them through <code>bd --readonly</code> and never writes to them.</p>
+  </div>
+  <div class="head-note">read-only · bd {{if .BDVersion}}{{.BDVersion}}{{else}}not found{{end}}</div>
+</div>
+
+{{if .AddError}}<div class="banner danger"><strong>Could not add project.</strong> {{.AddError}}</div>{{end}}
+
+{{if not .Cards}}
+<div class="empty">
+  <p class="empty-title">No projects registered yet</p>
+  <p>Add a folder that contains <code>.beads/metadata.json</code>. oriel stores only the path; the project folder stays where it is.</p>
+  <div class="empty-actions">
+    <div class="empty-step"><code>oriel add ~/Projects/my-project</code><span>Register from the terminal, or use the form below.</span></div>
+    <div class="empty-step"><code>oriel serve</code><span>Then open <code>http://127.0.0.1:4139/</code>.</span></div>
+  </div>
+</div>
+{{else}}
+<div class="cards project-cards">
+  {{range .Cards}}
+  {{$p := .Project}}
+  <article class="card project-card">
+    <div class="card-head">
+      <div>
+        <h2><a href="/p/{{$p.ID}}">{{$p.Name}}</a>{{if $p.Pinned}} <span class="chip c-warn">pinned</span>{{end}}</h2>
+        <div class="mono dim path-line" title="{{$p.Path}}">{{$p.Path}}</div>
+      </div>
+      {{if .Snapshot}}<span class="badge {{statusClass "open"}}"><i></i>{{.Snapshot.Summary.Total}} issues</span>{{end}}
+    </div>
+    {{if .Error}}
+    <div class="banner danger"><strong>Could not read project.</strong> {{.Error}}</div>
+    <div class="project-actions">
+      <form method="post" action="/projects/remove"><input type="hidden" name="id" value="{{$p.ID}}"><button class="btn danger" type="submit" data-confirm="Remove {{$p.Name}} from oriel? Project files on disk are not touched.">Remove</button></form>
+    </div>
+    {{else}}
+    {{with .Snapshot}}
+    <div class="stat-strip">
+      <div class="stat"><span class="k">open</span><strong>{{.Summary.Open}}</strong></div>
+      <div class="stat"><span class="k">ready</span><strong class="good">{{.Summary.Ready}}</strong></div>
+      <div class="stat"><span class="k">in progress</span><strong class="info">{{.Summary.InProgress}}</strong></div>
+      <div class="stat"><span class="k">blocked</span><strong class="bad">{{.Summary.Blocked}}</strong></div>
+      <div class="stat"><span class="k">closed</span><strong>{{.Summary.Closed}}</strong></div>
+    </div>
+    <div class="stackbar" role="img" aria-label="status distribution">
+      {{if .Summary.Open}}<span class="sb b-open" style="flex:{{.Summary.Open}}"></span>{{end}}
+      {{if .Summary.InProgress}}<span class="sb b-in_progress" style="flex:{{.Summary.InProgress}}"></span>{{end}}
+      {{if .Summary.Blocked}}<span class="sb b-blocked" style="flex:{{.Summary.Blocked}}"></span>{{end}}
+      {{if .Summary.Deferred}}<span class="sb b-deferred" style="flex:{{.Summary.Deferred}}"></span>{{end}}
+      {{if .Summary.Closed}}<span class="sb b-closed" style="flex:{{.Summary.Closed}}"></span>{{end}}
+      {{if eq .Summary.Total 0}}<span class="sb b-neutral" style="flex:1"></span>{{end}}
+    </div>
+    <div class="meta-line">
+      <span>{{if .Summary.Ready}}{{.Summary.Ready}} ready to work{{else}}nothing ready{{end}}</span>
+      <span>·</span>
+      <span>refreshed {{ago .FetchedAt}}</span>
+      <span>·</span>
+      <span>{{len .Epics}} epic{{if ne (len .Epics) 1}}s{{end}}</span>
+    </div>
+    {{end}}
+    <div class="project-actions">
+      <a class="btn primary" href="/p/{{$p.ID}}">Open</a>
+      <a class="btn" href="/p/{{$p.ID}}/issues">Issues</a>
+      <a class="btn" href="/p/{{$p.ID}}/graph">Graph</a>
+      <form method="post" action="/projects/pin">
+        <input type="hidden" name="id" value="{{$p.ID}}">
+        <input type="hidden" name="pinned" value="{{if $p.Pinned}}0{{else}}1{{end}}">
+        <button class="btn" type="submit">{{if $p.Pinned}}Unpin{{else}}Pin{{end}}</button>
+      </form>
+      <form method="post" action="/projects/remove">
+        <input type="hidden" name="id" value="{{$p.ID}}">
+        <button class="btn danger" type="submit" data-confirm="Remove {{$p.Name}} from oriel? Project files on disk are not touched.">Remove</button>
+      </form>
+    </div>
+    {{end}}
+  </article>
+  {{end}}
+</div>
+{{end}}
+
+<div class="cols home-cols">
+  <section class="card">
+    <h3>Add project</h3>
+    {{if .Discovered}}
+    <p class="muted">Found under <code>{{.ScanRoots}}</code>:</p>
+    <div class="rows">
+      {{range .Discovered}}
+      <div class="row discovered-row">
+        <div class="row-main">
+          <div class="row-title">{{.Name}}</div>
+          <div class="row-meta"><span class="mono">{{.Path}}</span></div>
+        </div>
+        <form method="post" action="/projects/add">
+          <input type="hidden" name="path" value="{{.Path}}">
+          <button class="btn primary" type="submit">Add</button>
+        </form>
+      </div>
+      {{end}}
+    </div>
+    {{else}}
+    <p class="muted">No unregistered Beads folders found under <code>{{.ScanRoots}}</code>. Add a path manually below.</p>
+    {{end}}
+    <form method="post" action="/projects/add" class="add-form">
+      <label for="add-path">Or enter a project folder path</label>
+      <div class="toolbar">
+        <input id="add-path" type="text" name="path" value="{{.AddPath}}" placeholder="~/Projects/my-project" autocomplete="off" spellcheck="false">
+        <button class="btn primary" type="submit">Add project</button>
+      </div>
+      <p class="help">The folder must contain <code>.beads/metadata.json</code>. <code>~</code> is expanded, and a bare folder name is looked up under <code>{{.ScanRoots}}</code>. oriel validates the project with <code>bd info</code> before registering.</p>
+    </form>
+  </section>
+  <section class="card">
+    <h3>How it reads</h3>
+    <p class="muted">Every page is rendered from a cached snapshot. oriel runs <code>bd --readonly --json</code> for the whole issue list and <code>bd status</code> for the counts; details, history, health and memories load on demand.</p>
+    <p class="muted">A warm page comes from memory. Stale snapshots refresh in the background, and open pages poll a tiny revision endpoint so the table updates without a reload.</p>
+    <p class="muted">There are no write endpoints. The only POSTs manage the project registry (add, remove, pin) and trigger a read refresh.</p>
+  </section>
+</div>
+{{template "foot" .}}

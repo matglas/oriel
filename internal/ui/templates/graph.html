@@ -1,0 +1,75 @@
+{{template "head" .}}{{template "topbar" .}}
+{{$p := .Project}}
+<div class="crumbs"><a href="/">Projects</a> <span>/</span> <a href="/p/{{$p.ID}}">{{$p.Name}}</a> <span>/</span> <span>Graph</span></div>
+<div class="page-head">
+  <div>
+    <h1>Dependency graph</h1>
+    <p class="sub">{{$p.Name}} · {{.NodeCount}} nodes · {{.EdgeCount}} edges{{if .Notice}} · {{.Notice}}{{end}}</p>
+  </div>
+  <div class="head-badges">
+    <span class="chip">left → right = depends on</span>
+    <form method="post" action="/p/{{$p.ID}}/refresh"><button class="btn" type="submit">Refresh</button></form>
+  </div>
+</div>
+
+<form class="filters graph-filters" method="get" action="/p/{{$p.ID}}/graph">
+  <label class="field"><span>epic scope</span>
+    <select name="epic">
+      <option value="">whole project</option>
+      {{range .Epics}}<option value="{{.Epic.ID}}" {{if eq $.Epic .Epic.ID}}selected{{end}}>{{.Epic.Title}}</option>{{end}}
+    </select>
+  </label>
+  <label class="check"><input type="checkbox" name="all" value="1" {{if .ShowAll}}checked{{end}}> include closed</label>
+  <label class="field field-q"><span>focus issue</span>
+    <input type="text" name="focus" value="{{.Focus}}" placeholder="issue id" autocomplete="off" spellcheck="false">
+  </label>
+  <button class="btn" type="submit">Apply</button>
+  <a class="btn" href="/p/{{$p.ID}}/graph">Reset</a>
+</form>
+
+<div class="graph-legend">
+  <span><i class="lg lg-open"></i>open</span>
+  <span><i class="lg lg-progress"></i>in progress</span>
+  <span><i class="lg lg-blocked"></i>blocked</span>
+  <span><i class="lg lg-closed"></i>closed</span>
+  <span class="legend-sep">edges</span>
+  <span><svg width="34" height="8" aria-hidden="true"><line x1="0" y1="4" x2="34" y2="4" class="lg-edge dep-blocks"/></svg> blocks</span>
+  <span><svg width="34" height="8" aria-hidden="true"><line x1="0" y1="4" x2="34" y2="4" class="lg-edge dep-parent-child"/></svg> parent-child</span>
+  <span><svg width="34" height="8" aria-hidden="true"><line x1="0" y1="4" x2="34" y2="4" class="lg-edge dep-related"/></svg> related</span>
+</div>
+
+{{if .Nodes}}
+<div class="graph-toolbar">
+  <span class="dim">drag to pan · wheel to zoom · click a node to open it</span>
+  <button class="btn" type="button" id="graph-fit">Fit</button>
+</div>
+<div class="graph-wrap" id="graph-wrap">
+  <svg id="dep-graph" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {{.Width}} {{.Height}}" data-w="{{.Width}}" data-h="{{.Height}}" role="img" aria-label="Dependency graph">
+    <defs>
+      <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#5d6673"/></marker>
+    </defs>
+    <g class="graph-edges">
+      {{range .Edges}}<path class="edge {{.Class}}" d="{{.Path}}" marker-end="url(#arrow)"><title>{{.Title}}</title></path>{{end}}
+    </g>
+    <g class="graph-nodes">
+      {{range .Nodes}}
+      <a href="{{.Href}}" class="gnode-link">
+        <g class="gnode {{.Class}}" transform="translate({{.X}},{{.Y}})">
+          <title>{{.ID}} · {{.Title}} · {{statusLabel .Status}}</title>
+          <rect class="gnode-box" width="{{.W}}" height="{{.H}}" rx="9"></rect>
+          <rect class="gnode-bar" width="4" height="{{.H}}" rx="2"></rect>
+          <text class="gnode-title" x="14" y="22">{{.Title}}</text>
+          <text class="gnode-meta" x="14" y="41">{{.ID}} · {{priorityLabel .Priority}} · {{typeLabel .Type}}</text>
+        </g>
+      </a>
+      {{end}}
+    </g>
+  </svg>
+</div>
+{{else}}
+<div class="empty">
+  <p class="empty-title">Nothing to draw</p>
+  <p>{{.Notice}}</p>
+</div>
+{{end}}
+{{template "foot" .}}

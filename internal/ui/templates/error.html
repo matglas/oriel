@@ -1,0 +1,17 @@
+{{template "head" .}}{{template "topbar" .}}
+<div class="page-head">
+  <div>
+    <div class="crumbs"><a href="/">Projects</a>{{if .Project}} <span>/</span> <a href="/p/{{.Project.ID}}">{{.Project.Name}}</a>{{end}}</div>
+    <h1>{{.Title}}</h1>
+    <p class="sub">HTTP {{.Code}}</p>
+  </div>
+</div>
+<div class="card error-card">
+  {{if .Detail}}<p class="lead">{{.Detail}}</p>{{end}}
+  {{if .Hint}}<p class="muted">{{.Hint}}</p>{{end}}
+  <div class="card-actions">
+    <a class="btn primary" href="/">All projects</a>
+    {{if .Project}}<a class="btn" href="/p/{{.Project.ID}}">Back to {{.Project.Name}}</a><a class="btn" href="/p/{{.Project.ID}}/health">Health</a>{{end}}
+  </div>
+</div>
+{{template "foot" .}}

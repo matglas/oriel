@@ -1,0 +1,146 @@
+{{$p := .Project}}{{$d := .Detail}}{{$i := $d.Issue}}
+<aside class="panel" aria-label="Issue {{$i.ID}}">
+  <div class="panel-head">
+    <div class="panel-top">
+      <div class="panel-id">
+        <span class="mono">{{$i.ID}}</span>
+        <span class="badge {{statusClass $i.Status}}"><i></i>{{statusLabel $i.Status}}</span>
+        <span class="prio {{priorityClass $i.Priority}}">{{priorityLabel $i.Priority}}</span>
+        <span class="type-tag">{{typeLabel $i.Type}}</span>
+      </div>
+      <a class="panel-close" href="/p/{{$p.ID}}/issues" data-panel-close aria-label="Close issue panel" title="Close (Esc)">×</a>
+    </div>
+    <h2 class="panel-title">{{$i.Title}}</h2>
+    {{if $d.Parent}}<div class="panel-parent">Parent: <a href="/p/{{$p.ID}}/issues/{{$d.Parent.ID}}" data-panel-link><span class="mono">{{$d.Parent.ID}}</span> {{$d.Parent.Title}}</a></div>{{end}}
+    <div class="panel-tabs">
+      <a class="tab {{if ne .Tab "history"}}on{{end}}" href="/p/{{$p.ID}}/issues/{{$i.ID}}" data-panel-link>Content</a>
+      <a class="tab {{if eq .Tab "history"}}on{{end}}" href="/p/{{$p.ID}}/issues/{{$i.ID}}?tab=history" data-panel-link>History{{if .History}} <span class="tab-n">{{len .History}}</span>{{end}}</a>
+    </div>
+  </div>
+
+  {{if eq .Tab "history"}}
+  <div class="panel-body">
+    <section class="card">
+      <h3>History</h3>
+      {{if .History}}
+      <div class="history-list">
+        {{range .History}}
+        <article class="history-item">
+          <div class="history-head">
+            <span class="mono dim">{{truncate .Entry.CommitHash 10}}</span>
+            <span>{{fmtTime .Entry.CommitDate}}</span>
+            <span class="dim">{{.Entry.Committer}}</span>
+          </div>
+          <div class="history-title">{{.Entry.Issue.Title}}</div>
+          <div class="history-meta">
+            <span class="badge {{statusClass .Entry.Issue.Status}}"><i></i>{{statusLabel .Entry.Issue.Status}}</span>
+            <span class="prio {{priorityClass .Entry.Issue.Priority}}">{{priorityLabel .Entry.Issue.Priority}}</span>
+          </div>
+          <div class="history-changes">{{range .Changes}}<span class="chip tiny">{{.}}</span>{{end}}</div>
+        </article>
+        {{end}}
+      </div>
+      {{else}}
+      <p class="muted">No history entries returned by <code>bd history</code>.</p>
+      {{end}}
+    </section>
+  </div>
+  {{else}}
+  <div class="panel-body">
+    <div class="panel-cols">
+      <div class="panel-main">
+        {{if $i.Description}}
+        <section class="card"><h3>Description</h3><div class="md">{{markdown $i.Description}}</div></section>
+        {{end}}
+        {{if $i.Design}}
+        <section class="card"><h3>Design</h3><div class="md">{{markdown $i.Design}}</div></section>
+        {{end}}
+        {{if $i.AcceptanceCriteria}}
+        <section class="card"><h3>Acceptance criteria</h3><div class="md">{{markdown $i.AcceptanceCriteria}}</div></section>
+        {{end}}
+        {{if $i.Notes}}
+        <section class="card"><h3>Notes</h3><div class="md">{{markdown $i.Notes}}</div></section>
+        {{end}}
+        {{if and (not $i.Description) (not $i.Design) (not $i.AcceptanceCriteria) (not $i.Notes)}}
+        <section class="card"><h3>Content</h3><p class="muted">This issue has no description, design, acceptance criteria or notes.</p></section>
+        {{end}}
+        <section class="card">
+          <div class="card-head"><h3>Comments</h3><span class="tag">{{len $i.Comments}}</span></div>
+          {{if $i.Comments}}
+          <div class="comments">
+            {{range $i.Comments}}
+            <article class="comment">
+              <div class="comment-head"><span class="comment-author">{{if .Author}}{{.Author}}{{else}}unknown{{end}}</span><span class="dim">{{fmtTime .CreatedAt}}</span></div>
+              <div class="md">{{markdown .Text}}</div>
+            </article>
+            {{end}}
+          </div>
+          {{else}}
+          <p class="muted">No comments.</p>
+          {{end}}
+        </section>
+      </div>
+
+      <div class="panel-side">
+        <section class="card">
+          <h3>Metadata</h3>
+          <dl class="kv">
+            <dt>status</dt><dd><span class="badge {{statusClass $i.Status}}"><i></i>{{statusLabel $i.Status}}</span></dd>
+            <dt>priority</dt><dd><span class="prio {{priorityClass $i.Priority}}">{{priorityLabel $i.Priority}}</span> {{$i.Priority}}</dd>
+            <dt>type</dt><dd>{{typeLabel $i.Type}}</dd>
+            {{if $i.Assignee}}<dt>assignee</dt><dd>{{$i.Assignee}}</dd>{{end}}
+            {{if $i.Owner}}<dt>owner</dt><dd>{{$i.Owner}}</dd>{{end}}
+            {{if $i.Labels}}<dt>labels</dt><dd>{{range $i.Labels}}<span class="chip tiny">{{.}}</span> {{end}}</dd>{{end}}
+            <dt>created</dt><dd>{{fmtTime $i.CreatedAt}}{{if $i.CreatedBy}} <span class="dim">by {{$i.CreatedBy}}</span>{{end}}</dd>
+            <dt>updated</dt><dd>{{fmtTime $i.UpdatedAt}}</dd>
+            {{if $i.StartedAt}}<dt>started</dt><dd>{{fmtTime $i.StartedAt}}</dd>{{end}}
+            {{if $i.ClosedAt}}<dt>closed</dt><dd>{{fmtTime $i.ClosedAt}}</dd>{{end}}
+            {{if $i.CloseReason}}<dt>close reason</dt><dd>{{$i.CloseReason}}</dd>{{end}}
+            {{if $i.DueAt}}<dt>due</dt><dd>{{fmtTime $i.DueAt}}</dd>{{end}}
+            {{if $i.DeferUntil}}<dt>defer until</dt><dd>{{fmtTime $i.DeferUntil}}</dd>{{end}}
+            {{if $i.EstimateMinutes}}<dt>estimate</dt><dd>{{$i.EstimateMinutes}}m</dd>{{end}}
+            {{if $i.ExternalRef}}<dt>external</dt><dd class="mono">{{$i.ExternalRef}}</dd>{{end}}
+            {{if $i.SpecID}}<dt>spec</dt><dd class="mono">{{$i.SpecID}}</dd>{{end}}
+            {{if $i.Revision}}<dt>revision</dt><dd class="mono">{{truncate $i.Revision 22}}</dd>{{end}}
+          </dl>
+        </section>
+
+        <section class="card">
+          <h3>Dependencies</h3>
+          {{if $d.Parent}}
+          <div class="dep-group"><span class="k">parent</span>
+            <a class="dep-link" href="/p/{{$p.ID}}/issues/{{$d.Parent.ID}}" data-panel-link><span class="mono">{{$d.Parent.ID}}</span> {{$d.Parent.Title}}</a>
+          </div>
+          {{end}}
+          {{if $d.BlockedBy}}
+          <div class="dep-group"><span class="k">blocked by</span>
+            {{range $d.BlockedBy}}<a class="dep-link" href="/p/{{$p.ID}}/issues/{{.ID}}" data-panel-link><span class="badge {{statusClass .Status}}"><i></i>{{statusLabel .Status}}</span> <span class="mono">{{.ID}}</span> {{.Title}}</a>{{end}}
+          </div>
+          {{end}}
+          {{if $d.Blocks}}
+          <div class="dep-group"><span class="k">blocks</span>
+            {{range $d.Blocks}}<a class="dep-link" href="/p/{{$p.ID}}/issues/{{.ID}}" data-panel-link><span class="badge {{statusClass .Status}}"><i></i>{{statusLabel .Status}}</span> <span class="mono">{{.ID}}</span> {{.Title}}</a>{{end}}
+          </div>
+          {{end}}
+          {{if $d.Children}}
+          <div class="dep-group"><span class="k">children</span>
+            {{range $d.Children}}<a class="dep-link" href="/p/{{$p.ID}}/issues/{{.ID}}" data-panel-link><span class="badge {{statusClass .Status}}"><i></i>{{statusLabel .Status}}</span> <span class="mono">{{.ID}}</span> {{.Title}}</a>{{end}}
+          </div>
+          {{end}}
+          {{if and (not $d.Parent) (not $d.BlockedBy) (not $d.Blocks) (not $d.Children)}}<p class="muted">No dependency links.</p>{{end}}
+        </section>
+
+        <section class="card">
+          <h3>Terminal</h3>
+          <p class="muted">oriel is read-only. Use the CLI or your agent for changes:</p>
+          <pre class="cmd">bd show {{$i.ID}}</pre>
+          <div class="card-actions"><a class="btn small" href="/p/{{$p.ID}}/graph?focus={{$i.ID}}">Show in graph</a></div>
+          {{if $i.Metadata}}
+          <details><summary>Raw metadata</summary><pre class="cmd">{{prettyJSON $i.Metadata}}</pre></details>
+          {{end}}
+        </section>
+      </div>
+    </div>
+  </div>
+  {{end}}
+</aside>

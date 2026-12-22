@@ -1,0 +1,7 @@
+{{template "head" .}}{{template "topbar" .}}
+{{$p := .Project}}
+<div class="detail-page">
+  <div class="crumbs"><a href="/">Projects</a> <span>/</span> <a href="/p/{{$p.ID}}">{{$p.Name}}</a> <span>/</span> <a href="/p/{{$p.ID}}/issues">Issues</a> <span>/</span> <span class="mono">{{.Detail.Issue.ID}}</span></div>
+  {{template "panel.html" .}}
+</div>
+{{template "foot" .}}

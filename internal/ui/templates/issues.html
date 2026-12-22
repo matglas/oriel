@@ -1,0 +1,63 @@
+{{template "head" .}}{{template "topbar" .}}
+{{$p := .Project}}
+<div class="crumbs"><a href="/">Projects</a> <span>/</span> <a href="/p/{{$p.ID}}">{{$p.Name}}</a> <span>/</span> <span>Issues</span></div>
+<div class="page-head">
+  <div>
+    <h1>Issues</h1>
+    <p class="sub">{{$p.Name}} · {{.Snap.Summary.Total}} issues · refreshed {{.Age}}</p>
+  </div>
+  <div class="head-badges">
+    <span class="chip">read-only</span>
+    <form method="post" action="/p/{{$p.ID}}/refresh"><button class="btn" type="submit">Refresh</button></form>
+  </div>
+</div>
+
+<form class="filters" method="get" action="/p/{{$p.ID}}/issues" data-filter-form>
+  <label class="field"><span>status</span>
+    <select name="status">
+      <option value="">any</option>
+      {{range .Options.Statuses}}<option value="{{.}}" {{if eq $.Filters.Status .}}selected{{end}}>{{statusLabel .}}</option>{{end}}
+    </select>
+  </label>
+  <label class="field"><span>type</span>
+    <select name="type">
+      <option value="">any</option>
+      {{range .Options.Types}}<option value="{{.}}" {{if eq $.Filters.Type .}}selected{{end}}>{{.}}</option>{{end}}
+    </select>
+  </label>
+  <label class="field"><span>priority</span>
+    <select name="priority">
+      <option value="">any</option>
+      {{range .Options.Priorities}}<option value="{{.}}" {{if eq $.Filters.Priority .}}selected{{end}}>{{.}}</option>{{end}}
+    </select>
+  </label>
+  <label class="field"><span>label</span>
+    <select name="label">
+      <option value="">any</option>
+      {{range .Options.Labels}}<option value="{{.}}" {{if eq $.Filters.Label .}}selected{{end}}>{{.}}</option>{{end}}
+    </select>
+  </label>
+  <label class="field"><span>assignee</span>
+    <select name="assignee">
+      <option value="">any</option>
+      {{range .Options.Assignees}}<option value="{{.}}" {{if eq $.Filters.Assignee .}}selected{{end}}>{{.}}</option>{{end}}
+    </select>
+  </label>
+  <label class="field"><span>epic</span>
+    <select name="epic">
+      <option value="">any</option>
+      {{range .Options.Epics}}<option value="{{.Epic.ID}}" {{if eq $.Filters.Epic .Epic.ID}}selected{{end}}>{{.Epic.Title}}</option>{{end}}
+    </select>
+  </label>
+  <label class="field field-q"><span>search</span>
+    <input id="issue-search" type="search" name="q" value="{{.Filters.Q}}" placeholder="id, title, description, label…" autocomplete="off" spellcheck="false">
+  </label>
+  <label class="check"><input type="checkbox" name="ready" value="1" {{if .Filters.Ready}}checked{{end}}> ready only</label>
+  <noscript><button class="btn" type="submit">Apply</button></noscript>
+</form>
+
+{{template "issues_partial.html" .}}
+
+<div id="panel-host"></div>
+<div id="panel-backdrop" class="panel-backdrop" hidden></div>
+{{template "foot" .}}

@@ -1,0 +1,92 @@
+{{template "head" .}}{{template "topbar" .}}
+{{$p := .Project}}{{$h := .Health}}
+<div class="crumbs"><a href="/">Projects</a> <span>/</span> <a href="/p/{{$p.ID}}">{{$p.Name}}</a> <span>/</span> <span>Health</span></div>
+<div class="page-head">
+  <div>
+    <h1>Health</h1>
+    <p class="sub">{{$p.Name}} · bd info, lint, stale and version checks · fetched {{.Age}}</p>
+  </div>
+  <div class="head-badges">
+    <span class="chip">read-only</span>
+    <form method="post" action="/p/{{$p.ID}}/refresh"><button class="btn" type="submit">Refresh snapshot</button></form>
+  </div>
+</div>
+
+{{if $h.Warnings}}
+<div class="banner warn"><strong>Warnings.</strong><ul class="plain">{{range $h.Warnings}}<li>{{.}}</li>{{end}}</ul></div>
+{{else}}
+<div class="banner ok"><strong>No warnings from bd.</strong> Version, lint and stale checks answered cleanly.</div>
+{{end}}
+
+<div class="cols">
+  <div class="col-main">
+    <section class="card">
+      <div class="card-head"><h3>Lint</h3><span class="tag">{{$h.Lint.Total}} finding{{if ne $h.Lint.Total 1}}s{{end}}</span></div>
+      {{if $h.Lint.Results}}
+      <div class="table-wrap">
+        <table class="issues">
+          <thead><tr><th>ID</th><th>Title</th><th>Type</th><th>Missing</th></tr></thead>
+          <tbody>
+            {{range $h.Lint.Results}}
+            <tr>
+              <td class="col-id"><a class="row-link mono" href="/p/{{$p.ID}}/issues/{{.ID}}">{{.ID}}</a></td>
+              <td class="col-title">{{.Title}}</td>
+              <td><span class="type-tag">{{typeLabel .Type}}</span></td>
+              <td>{{range .Missing}}<span class="chip tiny">{{.}}</span> {{end}}</td>
+            </tr>
+            {{end}}
+          </tbody>
+        </table>
+      </div>
+      {{else}}
+      <p class="muted">No lint findings.</p>
+      {{end}}
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h3>Stale issues</h3><span class="tag">{{len $h.Stale}}</span></div>
+      {{if $h.Stale}}
+      <div class="mini-list">
+        {{range $h.Stale}}
+        <a class="mini-row" href="/p/{{$p.ID}}/issues/{{.ID}}">
+          <span class="prio {{priorityClass .Priority}}">{{priorityLabel .Priority}}</span>
+          <span class="mono mini-id">{{.ID}}</span>
+          <span class="mini-title">{{.Title}}</span>
+          <span class="badge {{statusClass .Status}}"><i></i>{{statusLabel .Status}}</span>
+          <span class="mini-time">{{ago .UpdatedAt}}</span>
+        </a>
+        {{end}}
+      </div>
+      {{else}}
+      <p class="muted">No stale issues from <code>bd stale</code>.</p>
+      {{end}}
+    </section>
+  </div>
+
+  <div class="col-side">
+    <section class="card">
+      <h3>Database</h3>
+      <dl class="kv">
+        <dt>bd version</dt><dd class="mono">{{if $h.BDVersion}}{{$h.BDVersion}}{{else}}unknown{{end}}</dd>
+        <dt>project last used</dt><dd class="mono">{{if $h.Info.LocalVersion}}{{$h.Info.LocalVersion}}{{else}}—{{end}}</dd>
+        <dt>backend</dt><dd>{{if $h.Info.Backend}}{{$h.Info.Backend}}{{else}}dolt{{end}}</dd>
+        <dt>dolt mode</dt><dd>{{if $h.Info.DoltMode}}{{$h.Info.DoltMode}}{{else}}embedded{{end}}</dd>
+        <dt>database</dt><dd class="mono">{{if $h.Info.Database}}{{$h.Info.Database}}{{else}}—{{end}}</dd>
+        <dt>project id</dt><dd class="mono">{{if $h.Info.ProjectID}}{{$h.Info.ProjectID}}{{else}}—{{end}}</dd>
+        <dt>issues</dt><dd>{{$h.Info.IssueCount}}</dd>
+        <dt>read mode</dt><dd>{{if $h.Info.Mode}}{{$h.Info.Mode}}{{else}}direct{{end}}</dd>
+        <dt>db path</dt><dd class="mono break">{{$h.Info.DatabasePath}}</dd>
+      </dl>
+    </section>
+    <section class="card">
+      <h3>Checks</h3>
+      <dl class="kv">
+        <dt>bd --readonly</dt><dd class="good">enforced on every call</dd>
+        <dt>write endpoints</dt><dd>none</dd>
+        <dt>file changes</dt><dd>lock files only (bd)</dd>
+        <dt>fetched</dt><dd>{{fmtTimeT $h.FetchedAt}}</dd>
+      </dl>
+    </section>
+  </div>
+</div>
+{{template "foot" .}}

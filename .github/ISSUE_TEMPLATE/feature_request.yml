@@ -1,0 +1,40 @@
+name: Feature request
+description: Propose a change in behavior or workflow
+title: "[feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        oriel is a read-only project window over Beads. Describe the workflow
+        impact and keep the read-only guarantee in mind: it never changes a
+        Beads database and has no authentication. Do not include secrets or
+        real project data.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What can you not do today, and why does it matter?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: What should change? Include alternatives you considered.
+    validations:
+      required: true
+  - type: textarea
+    id: security
+    attributes:
+      label: Security and read-only impact
+      description: Does this touch `bd --readonly`, the registry, HTTP routes, host/origin checks, untrusted content rendering, or the launchd installer?
+    validations:
+      required: false
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: Confirmation
+      options:
+        - label: I removed secrets and real project data from this request.
+          required: true

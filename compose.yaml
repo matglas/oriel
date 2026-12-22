@@ -1,0 +1,46 @@
+services:
+  oriel:
+    build:
+      context: .
+      args:
+        # Match your host user on Linux if bind mounts are not writable:
+        # APP_UID: "${UID:-1000}"
+        # APP_GID: "${GID:-1000}"
+        BD_VERSION: "1.3.4"
+    image: oriel:local
+    container_name: oriel
+    restart: unless-stopped
+    # Loopback only. Do not publish this on a public interface.
+    ports:
+      - "127.0.0.1:4139:4139"
+    environment:
+      ORIEL_ROOTS: /projects
+      ORIEL_STATE_DIR: /data
+      XDG_CONFIG_HOME: /config
+    volumes:
+      # Projects are mounted read-write on purpose: bd opens lock files under
+      # .beads/ (and .beads.gate.lock) even when called with --readonly.
+      # oriel itself only runs `bd --readonly` and exposes no write endpoints.
+      - type: bind
+        source: ${HOME}/Projects
+        target: /projects
+      # Registry (registry.json) lives on a named volume.
+      - oriel-data:/data
+      # Optional castle switcher list, shared with gatehouse and barbican.
+      # The whole directory is mounted read-only; if it does not exist Docker
+      # creates an empty one and the switcher falls back to its built-in
+      # gatehouse/barbican/oriel defaults.
+      - type: bind
+        source: ${HOME}/.config/gatehouse
+        target: /config/gatehouse
+        read_only: true
+      # Optional oriel config: ~/.config/oriel/config.json
+      # - type: bind
+      #   source: ${HOME}/.config/oriel/config.json
+      #   target: /config/oriel/config.json
+      #   read_only: true
+      #   bind:
+      #     create_host_path: false
+
+volumes:
+  oriel-data:

@@ -1,0 +1,56 @@
+{{template "head" .}}{{template "topbar" .}}
+{{$p := .Project}}
+<div class="crumbs"><a href="/">Projects</a> <span>/</span> <a href="/p/{{$p.ID}}">{{$p.Name}}</a> <span>/</span> <span>Epics</span></div>
+<div class="page-head">
+  <div>
+    <h1>Epics</h1>
+    <p class="sub">{{$p.Name}} · {{len .Epics}} epic{{if ne (len .Epics) 1}}s{{end}} · progress from parent-child links</p>
+  </div>
+  <div class="head-badges">
+    <span class="chip">read-only</span>
+    <form method="post" action="/p/{{$p.ID}}/refresh"><button class="btn" type="submit">Refresh</button></form>
+  </div>
+</div>
+{{if .Epics}}
+<div class="epic-cards">
+  {{range .Epics}}
+  {{$e := .Epic.Epic}}
+  {{$children := index $.Snap.Children $e.ID}}
+  <section class="card epic-card">
+    <div class="epic-card-head">
+      <div>
+        <h2><a href="/p/{{$p.ID}}/issues/{{$e.ID}}">{{$e.Title}}</a></h2>
+        <div class="meta-line">
+          <span class="mono">{{$e.ID}}</span>
+          <span class="badge {{statusClass $e.Status}}"><i></i>{{statusLabel $e.Status}}</span>
+          <span class="prio {{priorityClass $e.Priority}}">{{priorityLabel $e.Priority}}</span>
+          {{if .Epic.EligibleForClose}}<span class="chip c-warn">eligible to close</span>{{end}}
+        </div>
+      </div>
+      <div class="epic-pct"><strong>{{.Percent}}%</strong><span class="dim">{{.Epic.ClosedChildren}}/{{.Epic.TotalChildren}} done</span></div>
+    </div>
+    <progress max="100" value="{{.Percent}}"></progress>
+    {{if $children}}
+    <div class="epic-children">
+      {{range $children}}
+      {{$c := index $.Snap.ByID .}}
+      {{if $c}}
+      <a class="mini-row" href="/p/{{$p.ID}}/issues/{{$c.ID}}">
+        <span class="prio {{priorityClass $c.Priority}}">{{priorityLabel $c.Priority}}</span>
+        <span class="mono mini-id">{{$c.ID}}</span>
+        <span class="mini-title">{{$c.Title}}</span>
+        <span class="badge {{statusClass $c.Status}}"><i></i>{{statusLabel $c.Status}}</span>
+      </a>
+      {{end}}
+      {{end}}
+    </div>
+    {{else}}
+    <p class="muted">No children linked to this epic.</p>
+    {{end}}
+  </section>
+  {{end}}
+</div>
+{{else}}
+<div class="empty"><p class="empty-title">No epics</p><p>This project has no issues with type <code>epic</code>.</p></div>
+{{end}}
+{{template "foot" .}}

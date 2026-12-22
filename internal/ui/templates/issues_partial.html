@@ -1,0 +1,45 @@
+<div id="issues-results" data-query="{{.Query}}">
+  <div class="result-meta">
+    <span><b>{{len .Issues}}</b> of {{.Total}} issues{{if .HasFilter}} · filtered{{end}}</span>
+    {{if .HasFilter}}<a href="/p/{{.Project.ID}}/issues">clear filters</a>{{end}}
+  </div>
+  {{if .Issues}}
+  <div class="table-wrap">
+    <table class="issues">
+      <thead>
+        <tr>
+          <th class="col-id">ID</th>
+          <th class="col-title">Title</th>
+          <th class="col-status">Status</th>
+          <th class="col-p">P</th>
+          <th class="col-type">Type</th>
+          <th class="col-deps">Deps</th>
+          <th class="col-updated">Updated</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Issues}}
+        {{$blocked := index $.Snap.BlockedBy .ID}}
+        <tr class="issue-row" data-href="/p/{{$.Project.ID}}/issues/{{.ID}}" data-title="{{.ID}} {{.Title}}">
+          <td class="col-id"><a class="row-link mono" href="/p/{{$.Project.ID}}/issues/{{.ID}}" data-panel-link>{{.ID}}</a></td>
+          <td class="col-title">
+            <a class="title-link" href="/p/{{$.Project.ID}}/issues/{{.ID}}" data-panel-link>{{.Title}}</a>
+            {{if or .Labels .Parent}}<div class="row-sub">{{if .Parent}}<span class="mono dim">parent {{.Parent}}</span>{{end}}{{range .Labels}}<span class="chip tiny">{{.}}</span>{{end}}</div>{{end}}
+          </td>
+          <td class="col-status"><span class="badge {{statusClass .Status}}"><i></i>{{statusLabel .Status}}</span></td>
+          <td class="col-p"><span class="prio {{priorityClass .Priority}}">{{priorityLabel .Priority}}</span></td>
+          <td class="col-type"><span class="type-tag">{{typeLabel .Type}}</span></td>
+          <td class="col-deps">{{if $blocked}}<span class="badge b-blocked" title="blocked by {{join $blocked ", "}}"><i></i>{{len $blocked}} blocker{{if ne (len $blocked) 1}}s{{end}}</span>{{else if .CommentCount}}<span class="dim mono">{{.CommentCount}} comments</span>{{else}}<span class="dim">—</span>{{end}}</td>
+          <td class="col-updated dim">{{ago .UpdatedAt}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{else}}
+  <div class="empty">
+    <p class="empty-title">No issues match these filters</p>
+    <p>Try clearing a filter or widening the search.</p>
+  </div>
+  {{end}}
+</div>

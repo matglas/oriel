@@ -1,0 +1,75 @@
+{{define "head"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>{{.Title}} · oriel</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/styles.css">
+<script src="/assets/app.js" defer></script>
+</head>
+{{end}}
+
+{{define "topbar"}}
+<body data-view="{{.View}}" data-project="{{if .Project}}{{.Project.ID}}{{end}}">
+<header class="top">
+  <div class="brand-menu" tabindex="0" role="button" aria-haspopup="true" aria-label="Switch tool" title="Switch tool">
+    <span class="brand">
+      <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>
+      <span class="brand-text">oriel<em>project window</em></span>
+      <span class="brand-caret" aria-hidden="true"></span>
+    </span>
+    <div class="tool-menu">
+      <div class="tool-menu-inner">
+        <div class="tool-menu-head">the castle</div>
+        {{range .Tools}}{{if .Current}}<span class="tool on"><span class="tool-name">{{.Name}}</span><span class="tool-role">{{.Role}}</span></span>{{else}}<a class="tool" href="{{.URL}}" rel="noreferrer"><span class="tool-name">{{.Name}}</span><span class="tool-role">{{.Role}}</span></a>{{end}}{{end}}
+      </div>
+    </div>
+  </div>
+  {{if .Project}}
+  <div class="brand-menu proj-menu" tabindex="0" role="button" aria-haspopup="true" aria-label="Switch project" title="Switch project">
+    <span class="proj-trigger"><span class="proj-dot"></span>{{.Project.Name}}<span class="brand-caret" aria-hidden="true"></span></span>
+    <div class="tool-menu">
+      <div class="tool-menu-inner">
+        <div class="tool-menu-head">projects</div>
+        {{$cur := .Project.ID}}{{range .Projects}}<a class="tool{{if eq .ID $cur}} on{{end}}" href="/p/{{.ID}}"><span class="tool-name">{{.Name}}</span>{{if .Pinned}}<span class="tool-role">pinned</span>{{end}}</a>{{end}}
+        <a class="tool" href="/"><span class="tool-name">All projects</span><span class="tool-role">add / remove</span></a>
+      </div>
+    </div>
+  </div>
+  {{end}}
+  <nav class="navs" aria-label="Views">
+    <a class="nav {{if eq .Active "projects"}}on{{end}}" href="/">Projects</a>
+    {{if .Project}}
+    <a class="nav {{if eq .Active "overview"}}on{{end}}" href="/p/{{.Project.ID}}">Overview</a>
+    <a class="nav {{if eq .Active "issues"}}on{{end}}" href="/p/{{.Project.ID}}/issues">Issues</a>
+    <a class="nav {{if eq .Active "board"}}on{{end}}" href="/p/{{.Project.ID}}/board">Board</a>
+    <a class="nav {{if eq .Active "graph"}}on{{end}}" href="/p/{{.Project.ID}}/graph">Graph</a>
+    <a class="nav {{if eq .Active "epics"}}on{{end}}" href="/p/{{.Project.ID}}/epics">Epics</a>
+    <a class="nav {{if eq .Active "health"}}on{{end}}" href="/p/{{.Project.ID}}/health">Health</a>
+    <a class="nav {{if eq .Active "memories"}}on{{end}}" href="/p/{{.Project.ID}}/memories">Memories</a>
+    {{end}}
+  </nav>
+  <div class="env">
+    <span class="env-dot"></span><span>bd <b>{{if .BDVersion}}{{.BDVersion}}{{else}}?{{end}}</b></span>
+    <span class="sep">/</span><span>read-only</span>
+    <span class="sep">/</span><span>loopback</span>
+  </div>
+</header>
+<main>
+{{end}}
+
+{{define "foot"}}
+</main>
+<footer class="foot">
+  <span>oriel {{.Version}}</span>
+  <span class="sep">/</span>
+  <span>read-only project window</span>
+  {{if .Project}}<span class="sep">/</span><span>{{.Project.Path}}</span>{{end}}
+</footer>
+</body>
+</html>
+{{end}}
+
+{{define "badge"}}<span class="badge {{statusClass .}}"><i></i>{{statusLabel .}}</span>{{end}}

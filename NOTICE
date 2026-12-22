@@ -1,0 +1,13 @@
+oriel
+Copyright 2026 The oriel Authors
+
+oriel is a read-only local web UI ("project window") for Beads projects. It
+reads project databases through the bd CLI with --readonly and renders them as
+cached, server-rendered pages.
+
+This product includes third-party software. Each third-party component is
+distributed under its own license and retains its own copyright and
+attribution notices. See THIRD_PARTY_NOTICES.md for the inventory and the
+`vendor/` tree for the full license texts. Those licenses are compatible with
+the Apache License, Version 2.0, under which this project is distributed; the
+Apache License does not alter the terms of any third-party license.

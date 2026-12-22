@@ -1,0 +1,64 @@
+{{template "head" .}}{{template "topbar" .}}
+{{$p := .Project}}
+<div class="crumbs"><a href="/">Projects</a> <span>/</span> <a href="/p/{{$p.ID}}">{{$p.Name}}</a> <span>/</span> <span>Board</span></div>
+<div class="page-head">
+  <div>
+    <h1>Board</h1>
+    <p class="sub">{{$p.Name}} · read-only columns · refreshed {{.Age}}</p>
+  </div>
+  <div class="head-badges">
+    <span class="chip">no drag</span>
+    {{if .ShowClosed}}<a class="btn" href="{{.ClosedToggleHref}}">Hide closed</a>{{else}}<a class="btn" href="{{.ClosedToggleHref}}">Show closed</a>{{end}}
+    <form method="post" action="/p/{{$p.ID}}/refresh"><button class="btn" type="submit">Refresh</button></form>
+  </div>
+</div>
+
+<form class="filters" method="get" action="/p/{{$p.ID}}/board">
+  {{if .ShowClosed}}<input type="hidden" name="closed" value="1">{{end}}
+  <label class="field"><span>type</span>
+    <select name="type">
+      <option value="">any</option>
+      {{range .Options.Types}}<option value="{{.}}" {{if eq $.Filters.Type .}}selected{{end}}>{{.}}</option>{{end}}
+    </select>
+  </label>
+  <label class="field"><span>label</span>
+    <select name="label">
+      <option value="">any</option>
+      {{range .Options.Labels}}<option value="{{.}}" {{if eq $.Filters.Label .}}selected{{end}}>{{.}}</option>{{end}}
+    </select>
+  </label>
+  <label class="field"><span>epic</span>
+    <select name="epic">
+      <option value="">any</option>
+      {{range .Options.Epics}}<option value="{{.Epic.ID}}" {{if eq $.Filters.Epic .Epic.ID}}selected{{end}}>{{.Epic.Title}}</option>{{end}}
+    </select>
+  </label>
+  <button class="btn" type="submit">Apply</button>
+</form>
+
+<div class="board">
+  {{range .Columns}}
+  <section class="board-col {{.Class}}">
+    <div class="board-head"><span class="board-title">{{.Label}}</span><span class="nav-n">{{len .Issues}}</span></div>
+    <div class="board-cards">
+      {{range .Issues}}
+      <a class="board-card" href="/p/{{$p.ID}}/issues/{{.ID}}">
+        <div class="board-card-top">
+          <span class="prio {{priorityClass .Priority}}">{{priorityLabel .Priority}}</span>
+          <span class="mono board-id">{{.ID}}</span>
+        </div>
+        <div class="board-title-text">{{.Title}}</div>
+        <div class="board-card-meta">
+          <span class="type-tag">{{typeLabel .Type}}</span>
+          {{range .Labels}}<span class="chip tiny">{{.}}</span>{{end}}
+          {{if .CommentCount}}<span class="dim">💬 {{.CommentCount}}</span>{{end}}
+        </div>
+      </a>
+      {{else}}
+      <div class="board-empty">empty</div>
+      {{end}}
+    </div>
+  </section>
+  {{end}}
+</div>
+{{template "foot" .}}

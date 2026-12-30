@@ -29,6 +29,11 @@ func hasBeadsMeta(dir string) bool {
 	return err == nil
 }
 
+// backgroundWorkers is the fixed number of bd-backed background jobs oriel
+// runs at once. Combined with bd.Runner's concurrency cap this keeps the
+// process fan-out small and prevents refresh stampedes.
+const backgroundWorkers = 2
+
 // Service is the application core used by the HTTP UI and the CLI.
 type Service struct {
 	Reg       *projects.Registry
@@ -37,35 +42,30 @@ type Service struct {
 	TTL       time.Duration // snapshot freshness target
 	DetailTTL time.Duration
 
-	mu      sync.Mutex
-	entries map[string]*snapEntry
-	details map[string]*detailEntry
-	aux     map[string]*auxEntry
-	version string
-	verAt   time.Time
+	mu             sync.Mutex
+	entries        map[string]*snapEntry
+	details        map[string]*auxEntry
+	aux            map[string]*auxEntry
+	version        string
+	verAt          time.Time
+	versionLoading bool
+	queue          *jobQueue
 }
 
 type snapEntry struct {
-	mu         sync.Mutex
-	snap       *model.Snapshot
-	at         time.Time
-	err        error
-	loading    chan struct{}
-	refreshing bool
-}
-
-type detailEntry struct {
-	mu   sync.Mutex
-	data *model.IssueDetail
-	at   time.Time
-	err  error
+	mu      sync.Mutex
+	snap    *model.Snapshot
+	at      time.Time
+	err     error
+	loading bool
 }
 
 type auxEntry struct {
-	mu  sync.Mutex
-	val any
-	at  time.Time
-	err error
+	mu      sync.Mutex
+	val     any
+	at      time.Time
+	err     error
+	loading bool
 }
 
 // New builds a Service.
@@ -77,8 +77,9 @@ func New(reg *projects.Registry, runner *bd.Runner, roots []string) *Service {
 		TTL:       5 * time.Second,
 		DetailTTL: 20 * time.Second,
 		entries:   map[string]*snapEntry{},
-		details:   map[string]*detailEntry{},
+		details:   map[string]*auxEntry{},
 		aux:       map[string]*auxEntry{},
+		queue:     newJobQueue(backgroundWorkers),
 	}
 }
 
@@ -149,11 +150,7 @@ func (s *Service) AddProject(ctx context.Context, path string) (model.Project, e
 		return model.Project{}, err
 	}
 	// Warm the snapshot in the background; the caller does not wait.
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		_, _ = s.refreshNow(ctx, p.ID)
-	}()
+	s.snapshotRefresh(p.ID, true, priorityUrgent)
 	return p, nil
 }
 
@@ -194,66 +191,72 @@ func (s *Service) entry(id string) *snapEntry {
 	return e
 }
 
-// Snapshot returns the cached snapshot for a project. If no snapshot exists
-// yet it loads one synchronously; if the cached one is older than TTL it is
-// returned immediately and refreshed in the background.
-func (s *Service) Snapshot(ctx context.Context, id string) (*model.Snapshot, error) {
+// snapshotRefresh marks a project stale and queues a background refresh. It
+// never blocks on bd. Existing snapshots stay visible while refreshing.
+func (s *Service) snapshotRefresh(id string, force bool, priority int) {
 	p, ok := s.Reg.Get(id)
 	if !ok {
-		return nil, fmt.Errorf("no project with id %q", id)
+		return
 	}
 	e := s.entry(id)
-
 	e.mu.Lock()
-	if e.snap != nil {
-		stale := time.Since(e.at) > s.TTL
-		snap := e.snap
+	if e.loading {
 		e.mu.Unlock()
-		if stale {
-			s.kickRefresh(id)
-		}
-		return snap, nil
+		return
 	}
-	if e.loading != nil {
-		ch := e.loading
+	now := time.Now()
+	if !force && !e.at.IsZero() && now.Sub(e.at) < s.TTL {
 		e.mu.Unlock()
-		select {
-		case <-ch:
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
+		return
+	}
+	e.loading = true
+	e.mu.Unlock()
+
+	s.queue.enqueue("snap:"+id, func(ctx context.Context) {
+		snap, err := s.fetchSnapshot(ctx, p)
 		e.mu.Lock()
-		defer e.mu.Unlock()
-		if e.snap != nil {
-			return e.snap, nil
+		if err == nil {
+			e.snap = snap
+			e.err = nil
+		} else {
+			e.err = err
 		}
-		if e.err != nil {
-			return nil, e.err
-		}
-		return nil, errors.New("snapshot unavailable")
-	}
-	ch := make(chan struct{})
-	e.loading = ch
-	e.mu.Unlock()
-
-	snap, err := s.fetchSnapshot(ctx, p)
-
-	e.mu.Lock()
-	if err == nil {
-		e.snap = snap
 		e.at = time.Now()
-		e.err = nil
-	} else {
-		e.err = err
+		e.loading = false
+		e.mu.Unlock()
+	}, priority)
+}
+
+// SnapshotCached returns the cached snapshot for a project without waiting on
+// bd. A missing or stale snapshot triggers a background refresh; loading is
+// true while no snapshot (or error) is available yet. This path is for
+// user-facing views, so its refresh is prioritized.
+func (s *Service) SnapshotCached(id string) (snap *model.Snapshot, err error, loading bool) {
+	return s.snapshotCached(id, priorityUrgent)
+}
+
+func (s *Service) snapshotCached(id string, priority int) (snap *model.Snapshot, err error, loading bool) {
+	if _, ok := s.Reg.Get(id); !ok {
+		return nil, fmt.Errorf("no project with id %q", id), false
 	}
-	e.loading = nil
-	close(ch)
+	e := s.entry(id)
+	e.mu.Lock()
+	snap, err = e.snap, e.err
 	e.mu.Unlock()
-	return snap, err
+
+	s.snapshotRefresh(id, false, priority)
+
+	if snap != nil {
+		return snap, nil, false
+	}
+	if err != nil {
+		return nil, err, false
+	}
+	return nil, nil, true
 }
 
 // Peek returns the cached snapshot without creating an entry or triggering a
-// refresh. Unknown projects return nil.
+// refresh. Unknown or cold projects return nil.
 func (s *Service) Peek(id string) *model.Snapshot {
 	s.mu.Lock()
 	e := s.entries[id]
@@ -266,122 +269,45 @@ func (s *Service) Peek(id string) *model.Snapshot {
 	return e.snap
 }
 
-// Refresh forces a synchronous refresh of one project (the UI refresh button)
-// and drops that project's derived caches (details, health, memories).
-func (s *Service) Refresh(ctx context.Context, id string) (*model.Snapshot, error) {
+// Refresh queues a fresh snapshot read and drops derived caches. It returns
+// immediately; the UI loads the refreshed data in the background.
+func (s *Service) Refresh(_ context.Context, id string) error {
 	if _, ok := s.Reg.Get(id); !ok {
-		return nil, fmt.Errorf("no project with id %q", id)
+		return fmt.Errorf("no project with id %q", id)
 	}
-	snap, err := s.refreshNow(ctx, id)
-	if err == nil {
-		s.mu.Lock()
-		for k := range s.details {
-			if strings.HasPrefix(k, id+"/") {
-				delete(s.details, k)
-			}
+	s.mu.Lock()
+	for k := range s.details {
+		if strings.HasPrefix(k, id+"/") {
+			delete(s.details, k)
 		}
-		for k := range s.aux {
-			if strings.HasSuffix(k, ":"+id) {
-				delete(s.aux, k)
-			}
-		}
-		s.mu.Unlock()
 	}
-	return snap, err
+	for k := range s.aux {
+		if strings.HasSuffix(k, ":"+id) {
+			delete(s.aux, k)
+		}
+	}
+	s.mu.Unlock()
+	s.snapshotRefresh(id, true, priorityUrgent)
+	return nil
 }
 
-func (s *Service) refreshNow(ctx context.Context, id string) (*model.Snapshot, error) {
-	p, ok := s.Reg.Get(id)
-	if !ok {
-		return nil, fmt.Errorf("no project with id %q", id)
-	}
-	e := s.entry(id)
-	e.mu.Lock()
-	ch := e.loading
-	if ch != nil {
-		e.mu.Unlock()
-		// Another load is already in flight; wait for it then read.
-		select {
-		case <-ch:
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-		e.mu.Lock()
-		defer e.mu.Unlock()
-		if e.err != nil {
-			return nil, e.err
-		}
-		if e.snap != nil {
-			return e.snap, nil
-		}
-		return nil, errors.New("snapshot unavailable")
-	}
-	ch = make(chan struct{})
-	e.loading = ch
-	e.mu.Unlock()
-
-	snap, err := s.fetchSnapshot(ctx, p)
-
-	e.mu.Lock()
-	if err == nil {
-		e.snap = snap
-		e.at = time.Now()
-		e.err = nil
-	} else {
-		e.err = err
-	}
-	e.loading = nil
-	close(ch)
-	e.mu.Unlock()
-	if err != nil {
-		return nil, err
-	}
-	return snap, nil
-}
-
-// Prewarm starts background snapshot loads for all registered projects.
+// Prewarm queues background loads for all registered projects.
 func (s *Service) Prewarm() {
 	for _, p := range s.Reg.List() {
-		p := p
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			_, _ = s.Snapshot(ctx, p.ID)
-		}()
+		s.snapshotRefresh(p.ID, false, priorityLow)
 	}
+	s.Version(context.Background())
 }
 
 func (s *Service) fetchSnapshot(ctx context.Context, p model.Project) (*model.Snapshot, error) {
-	type listRes struct {
-		issues []model.Issue
-		err    error
+	// One bd invocation per refresh. The summary is derived from the issue
+	// list in buildSnapshot, halving the work and latency of a cold load.
+	issues, err := s.BD.List(ctx, p.Path)
+	if err != nil {
+		return nil, err
 	}
-	type statusRes struct {
-		summary model.Summary
-		err     error
-	}
-	lch := make(chan listRes, 1)
-	sch := make(chan statusRes, 1)
-	go func() {
-		issues, err := s.BD.List(ctx, p.Path)
-		lch <- listRes{issues, err}
-	}()
-	go func() {
-		sum, err := s.BD.Status(ctx, p.Path)
-		sch <- statusRes{sum, err}
-	}()
-	lr := <-lch
-	sr := <-sch
-	if lr.err != nil {
-		return nil, lr.err
-	}
-	snap := buildSnapshot(p, lr.issues, sr.summary)
-	if sr.err != nil {
-		// The list is the essential data; keep going with computed counts when
-		// bd status failed.
-		snap.Summary = computedSummary(snap)
-	}
-	return snap, nil
+	// model.Summary{} tells buildSnapshot to compute counts from the issues.
+	return buildSnapshot(p, issues, model.Summary{}), nil
 }
 
 func buildSnapshot(p model.Project, issues []model.Issue, summary model.Summary) *model.Snapshot {
@@ -497,6 +423,11 @@ func computedSummary(snap *model.Snapshot) model.Summary {
 	}
 	sum.Blocked = len(blocked)
 	sum.Ready = len(snap.ReadyIDs)
+	for _, e := range snap.Epics {
+		if e.EligibleForClose {
+			sum.EpicsEligible++
+		}
+	}
 	return sum
 }
 
@@ -552,186 +483,173 @@ func (s *Service) refList(snap *model.Snapshot, ids []string) []model.IssueRef {
 	return out
 }
 
-// Detail returns a full issue plus cross references and optional history.
-func (s *Service) Detail(ctx context.Context, projectID, issueID string, withHistory bool) (*model.IssueDetail, error) {
+// DetailCached returns a full issue plus cross references and optional
+// history without blocking on bd. Cold/expired entries load in the background.
+func (s *Service) DetailCached(projectID, issueID string, withHistory bool) (*model.IssueDetail, error, bool) {
 	p, ok := s.Reg.Get(projectID)
 	if !ok {
-		return nil, fmt.Errorf("no project with id %q", projectID)
+		return nil, fmt.Errorf("no project with id %q", projectID), false
 	}
+	if !bd.ValidIssueID(issueID) {
+		return nil, &bd.Error{Kind: bd.KindInvalid, Message: "Invalid issue id", Detail: issueID}, false
+	}
+	// Keep the snapshot warm so dependency cross-references fill in.
+	s.snapshotRefresh(projectID, false, priorityNormal)
 	key := projectID + "/" + issueID
-	if !withHistory {
-		s.mu.Lock()
-		de := s.details[key]
-		s.mu.Unlock()
-		if de != nil {
-			de.mu.Lock()
-			if de.data != nil && time.Since(de.at) < s.DetailTTL {
-				d := de.data
-				de.mu.Unlock()
-				return d, nil
-			}
-			de.mu.Unlock()
-		}
-	}
-	issue, err := s.BD.Show(ctx, p.Path, issueID)
-	if err != nil {
-		return nil, err
-	}
-	snap, snapErr := s.Snapshot(ctx, projectID)
-	detail := &model.IssueDetail{Project: p, Issue: issue}
-	if snapErr == nil && snap != nil {
-		if issue.Parent != "" {
-			if parent := snap.ByID[issue.Parent]; parent != nil {
-				ref := refOf(parent)
-				detail.Parent = &ref
-			} else {
-				detail.Parent = &model.IssueRef{ID: issue.Parent}
-			}
-		}
-		detail.Children = s.refList(snap, snap.Children[issue.ID])
-		detail.BlockedBy = s.refList(snap, snap.BlockedBy[issue.ID])
-		detail.Blocks = s.refList(snap, snap.Blocking[issue.ID])
-		if len(detail.BlockedBy) == 0 && len(issue.BlockedBy) > 0 {
-			detail.BlockedBy = s.refList(snap, issue.BlockedBy)
-		}
-	}
 	if withHistory {
-		hist, err := s.BD.History(ctx, p.Path, issueID)
+		key += "#history"
+	}
+	val, err, loading := s.getAuxEntry(s.details, key, s.DetailTTL, func(ctx context.Context) (any, error) {
+		issue, err := s.BD.Show(ctx, p.Path, issueID)
 		if err != nil {
 			return nil, err
 		}
-		detail.History = hist
-	} else {
-		s.mu.Lock()
-		de := s.details[key]
-		if de == nil {
-			de = &detailEntry{}
-			s.details[key] = de
+		detail := &model.IssueDetail{Project: p, Issue: issue}
+		snap := s.Peek(projectID)
+		if snap != nil {
+			if issue.Parent != "" {
+				if parent := snap.ByID[issue.Parent]; parent != nil {
+					ref := refOf(parent)
+					detail.Parent = &ref
+				} else {
+					detail.Parent = &model.IssueRef{ID: issue.Parent}
+				}
+			}
+			detail.Children = s.refList(snap, snap.Children[issue.ID])
+			detail.BlockedBy = s.refList(snap, snap.BlockedBy[issue.ID])
+			detail.Blocks = s.refList(snap, snap.Blocking[issue.ID])
 		}
-		s.mu.Unlock()
-		de.mu.Lock()
-		de.data = detail
-		de.at = time.Now()
-		de.mu.Unlock()
+		if len(detail.BlockedBy) == 0 && len(issue.BlockedBy) > 0 {
+			if snap != nil {
+				detail.BlockedBy = s.refList(snap, issue.BlockedBy)
+			} else {
+				detail.BlockedBy = smallRefs(issue.BlockedBy)
+			}
+		}
+		if withHistory {
+			hist, err := s.BD.History(ctx, p.Path, issueID)
+			if err != nil {
+				return nil, err
+			}
+			detail.History = hist
+		}
+		return detail, nil
+	})
+	if val == nil {
+		return nil, err, loading
 	}
-	return detail, nil
+	d, ok := val.(*model.IssueDetail)
+	if !ok || d == nil {
+		return nil, errors.New("issue detail unavailable"), false
+	}
+	return d, nil, false
 }
 
-// Memories returns persistent memories for a project (cached 60s).
-func (s *Service) Memories(ctx context.Context, projectID string) ([]model.Memory, error) {
-	p, ok := s.Reg.Get(projectID)
-	if !ok {
-		return nil, fmt.Errorf("no project with id %q", projectID)
+func smallRefs(ids []string) []model.IssueRef {
+	out := make([]model.IssueRef, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, model.IssueRef{ID: id, Title: "(not in current snapshot)"})
 	}
-	key := "memories:" + projectID
-	s.mu.Lock()
-	ae := s.aux[key]
-	if ae == nil {
-		ae = &auxEntry{}
-		s.aux[key] = ae
-	}
-	s.mu.Unlock()
-	ae.mu.Lock()
-	defer ae.mu.Unlock()
-	if ae.val != nil && time.Since(ae.at) < 60*time.Second {
-		return ae.val.([]model.Memory), nil
-	}
-	mem, err := s.BD.Memories(ctx, p.Path)
-	if err != nil {
-		return nil, err
-	}
-	ae.val = mem
-	ae.at = time.Now()
-	return mem, err
+	return out
 }
 
-// Health collects bd info, version, lint and stale data (cached 60s).
-func (s *Service) Health(ctx context.Context, projectID string) (*model.HealthView, error) {
+// MemoriesCached returns persistent memories without blocking on bd (cached 60s).
+func (s *Service) MemoriesCached(projectID string) ([]model.Memory, error, bool) {
 	p, ok := s.Reg.Get(projectID)
 	if !ok {
-		return nil, fmt.Errorf("no project with id %q", projectID)
+		return nil, fmt.Errorf("no project with id %q", projectID), false
 	}
-	key := "health:" + projectID
-	s.mu.Lock()
-	ae := s.aux[key]
-	if ae == nil {
-		ae = &auxEntry{}
-		s.aux[key] = ae
+	val, err, loading := s.getAuxEntry(s.aux, "memories:"+projectID, 60*time.Second, func(ctx context.Context) (any, error) {
+		return s.BD.Memories(ctx, p.Path)
+	})
+	if val == nil {
+		return nil, err, loading
 	}
-	s.mu.Unlock()
-	ae.mu.Lock()
-	defer ae.mu.Unlock()
-	if ae.val != nil && time.Since(ae.at) < 60*time.Second {
-		return ae.val.(*model.HealthView), nil
-	}
+	mem, _ := val.([]model.Memory)
+	return mem, nil, false
+}
 
-	hv := &model.HealthView{FetchedAt: time.Now().UTC()}
-	var warnMu sync.Mutex
-	addWarning := func(s string) {
-		warnMu.Lock()
-		hv.Warnings = append(hv.Warnings, s)
-		warnMu.Unlock()
+// HealthCached collects bd info, version, lint and stale data in the
+// background and caches it for 60s.
+func (s *Service) HealthCached(projectID string) (*model.HealthView, error, bool) {
+	p, ok := s.Reg.Get(projectID)
+	if !ok {
+		return nil, fmt.Errorf("no project with id %q", projectID), false
 	}
-	var wg sync.WaitGroup
-	wg.Add(4)
-	go func() {
-		defer wg.Done()
-		info, err := s.BD.Info(ctx, p.Path)
-		if err != nil {
-			addWarning("info: " + err.Error())
-			return
+	val, err, loading := s.getAuxEntry(s.aux, "health:"+projectID, 60*time.Second, func(ctx context.Context) (any, error) {
+		hv := &model.HealthView{FetchedAt: time.Now().UTC()}
+		var warnMu sync.Mutex
+		addWarning := func(msg string) {
+			warnMu.Lock()
+			hv.Warnings = append(hv.Warnings, msg)
+			warnMu.Unlock()
 		}
-		hv.Info = info
-	}()
-	go func() {
-		defer wg.Done()
-		v, err := s.versionCached(ctx)
-		if err != nil {
-			addWarning("version: " + err.Error())
-			return
+		var wg sync.WaitGroup
+		wg.Add(4)
+		go func() {
+			defer wg.Done()
+			info, err := s.BD.Info(ctx, p.Path)
+			if err != nil {
+				addWarning("info: " + err.Error())
+				return
+			}
+			hv.Info = info
+		}()
+		go func() {
+			defer wg.Done()
+			v, err := s.BD.Version(ctx)
+			if err != nil {
+				addWarning("version: " + err.Error())
+				return
+			}
+			hv.BDVersion = v
+		}()
+		go func() {
+			defer wg.Done()
+			lint, err := s.BD.Lint(ctx, p.Path)
+			if err != nil {
+				addWarning("lint: " + err.Error())
+				return
+			}
+			hv.Lint = lint
+		}()
+		go func() {
+			defer wg.Done()
+			stale, err := s.BD.Stale(ctx, p.Path)
+			if err != nil {
+				addWarning("stale: " + err.Error())
+				return
+			}
+			hv.Stale = stale
+		}()
+		wg.Wait()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
 		}
-		hv.BDVersion = v
-	}()
-	go func() {
-		defer wg.Done()
-		lint, err := s.BD.Lint(ctx, p.Path)
-		if err != nil {
-			addWarning("lint: " + err.Error())
-			return
-		}
-		hv.Lint = lint
-	}()
-	go func() {
-		defer wg.Done()
-		stale, err := s.BD.Stale(ctx, p.Path)
-		if err != nil {
-			addWarning("stale: " + err.Error())
-			return
-		}
-		hv.Stale = stale
-	}()
-	wg.Wait()
 
-	meta := readMetadata(p.Path)
-	hv.Info.Backend = meta.Backend
-	hv.Info.DoltMode = meta.DoltMode
-	hv.Info.Database = meta.Database
-	hv.Info.ProjectID = meta.ProjectID
-	hv.Info.LocalVersion = meta.LocalVersion
-	if len(hv.Info.Backend) == 0 {
-		hv.Info.Backend = meta.Database
+		meta := readMetadata(p.Path)
+		hv.Info.Backend = meta.Backend
+		hv.Info.DoltMode = meta.DoltMode
+		hv.Info.Database = meta.Database
+		hv.Info.ProjectID = meta.ProjectID
+		hv.Info.LocalVersion = meta.LocalVersion
+		if len(hv.Info.Backend) == 0 {
+			hv.Info.Backend = meta.Database
+		}
+		if hv.BDVersion != "" && hv.Info.LocalVersion != "" && hv.BDVersion != hv.Info.LocalVersion {
+			hv.Warnings = append(hv.Warnings,
+				fmt.Sprintf("project last used bd %s; oriel is running bd %s", hv.Info.LocalVersion, hv.BDVersion))
+		}
+		return hv, nil
+	})
+	if val == nil {
+		return nil, err, loading
 	}
-	if hv.BDVersion != "" && hv.Info.LocalVersion != "" && hv.BDVersion != hv.Info.LocalVersion {
-		hv.Warnings = append(hv.Warnings,
-			fmt.Sprintf("project last used bd %s; oriel is running bd %s", hv.Info.LocalVersion, hv.BDVersion))
+	hv, ok := val.(*model.HealthView)
+	if !ok || hv == nil {
+		return nil, errors.New("health view unavailable"), false
 	}
-
-	// Do not cache a partial result produced by a cancelled request.
-	if ctx.Err() == nil {
-		ae.val = hv
-		ae.at = time.Now()
-	}
-	return hv, nil
+	return hv, nil, false
 }
 
 type projectMetadata struct {
@@ -756,102 +674,135 @@ func readMetadata(projectPath string) projectMetadata {
 	return m
 }
 
-func (s *Service) versionCached(ctx context.Context) (string, error) {
+// Version returns the cached bd version for the topbar without blocking on a
+// bd subprocess. A missing/expired version is refreshed in the background.
+func (s *Service) Version(_ context.Context) string {
 	s.mu.Lock()
-	if s.version != "" && time.Since(s.verAt) < 60*time.Second {
-		v := s.version
-		s.mu.Unlock()
-		return v, nil
+	v := s.version
+	fresh := v != "" && time.Since(s.verAt) < 60*time.Second
+	need := !fresh && !s.versionLoading
+	if need {
+		s.versionLoading = true
 	}
 	s.mu.Unlock()
-	v, err := s.BD.Version(ctx)
-	if err == nil {
-		s.mu.Lock()
-		s.version = v
-		s.verAt = time.Now()
-		s.mu.Unlock()
+	if need {
+		s.queue.enqueue("version", func(ctx context.Context) {
+			ver, err := s.BD.Version(ctx)
+			s.mu.Lock()
+			if err == nil && ver != "" {
+				s.version = ver
+				s.verAt = time.Now()
+			}
+			s.versionLoading = false
+			s.mu.Unlock()
+		}, priorityLow)
 	}
-	return v, err
-}
-
-// Version returns the cached bd version for the topbar.
-func (s *Service) Version(ctx context.Context) string {
-	v, _ := s.versionCached(ctx)
 	return v
 }
 
-// kickRefresh starts one background snapshot load or refresh for a project.
-// Concurrent callers are collapsed onto the in-flight refresh.
-func (s *Service) kickRefresh(id string) {
-	e := s.entry(id)
-	e.mu.Lock()
-	if e.refreshing {
-		e.mu.Unlock()
+// SetVersion seeds the cached bd version (used at startup after the version
+// probe already ran).
+func (s *Service) SetVersion(v string) {
+	v = strings.TrimSpace(v)
+	if v == "" {
 		return
 	}
-	e.refreshing = true
-	e.mu.Unlock()
-	go func() {
-		bg, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		_, _ = s.refreshNow(bg, id)
-		e.mu.Lock()
-		e.refreshing = false
-		e.mu.Unlock()
-	}()
+	s.mu.Lock()
+	s.version = v
+	s.verAt = time.Now()
+	s.mu.Unlock()
 }
 
-// snapshotCached returns the cached snapshot without waiting on bd. A missing
-// or stale snapshot triggers a background load or refresh. The loading result
-// is true when no snapshot (or error) is available yet.
-func (s *Service) snapshotCached(id string) (snap *model.Snapshot, err error, loading bool) {
-	if _, ok := s.Reg.Get(id); !ok {
-		return nil, fmt.Errorf("no project with id %q", id), false
+// Cards returns home-page cards from cached snapshots only, kicking off
+// background reads for cold or stale projects so the page never waits on bd.
+func (s *Service) Cards(_ context.Context) []model.ProjectCard {
+	ps := s.Reg.List()
+	cards := make([]model.ProjectCard, len(ps))
+	for i := range ps {
+		card := model.ProjectCard{Project: ps[i]}
+		snap, err, loading := s.snapshotCached(ps[i].ID, priorityNormal)
+		switch {
+		case err != nil:
+			card.Error = err.Error()
+		case snap != nil:
+			card.Snapshot = snap
+		default:
+			card.Loading = loading
+		}
+		cards[i] = card
 	}
-	e := s.entry(id)
-	e.mu.Lock()
-	snap = e.snap
-	err = e.err
-	stale := snap == nil || time.Since(e.at) > s.TTL
-	e.mu.Unlock()
-	if stale {
-		s.kickRefresh(id)
+	return cards
+}
+
+// getAuxEntry is the shared non-blocking cache for on-demand project views.
+func (s *Service) getAuxEntry(m map[string]*auxEntry, key string, ttl time.Duration, load func(context.Context) (any, error)) (any, error, bool) {
+	s.mu.Lock()
+	ae := m[key]
+	if ae == nil {
+		ae = &auxEntry{}
+		m[key] = ae
 	}
-	if snap != nil {
-		return snap, nil, false
+	s.mu.Unlock()
+
+	now := time.Now()
+	ae.mu.Lock()
+	if ae.val != nil && (ae.at.IsZero() || now.Sub(ae.at) < ttl) {
+		v := ae.val
+		ae.mu.Unlock()
+		return v, nil, false
+	}
+	if ae.val == nil && ae.err != nil && !ae.at.IsZero() && now.Sub(ae.at) < ttl {
+		err := ae.err
+		ae.mu.Unlock()
+		return nil, err, false
+	}
+	if ae.loading {
+		v, err := ae.val, ae.err
+		ae.mu.Unlock()
+		if v != nil {
+			return v, nil, false
+		}
+		if err != nil {
+			return nil, err, false
+		}
+		return nil, nil, true
+	}
+	ae.loading = true
+	ae.mu.Unlock()
+
+	started := s.queue.enqueue("aux:"+key, func(ctx context.Context) {
+		v, lerr := load(ctx)
+		ae.mu.Lock()
+		if lerr == nil {
+			ae.val = v
+			ae.err = nil
+		} else {
+			ae.err = lerr
+		}
+		ae.at = time.Now()
+		ae.loading = false
+		ae.mu.Unlock()
+	}, priorityUrgent)
+	if !started {
+		// A stale job with the same key is still queued (for example after a
+		// manual refresh dropped the map entry). Release the flag so the next
+		// request retries instead of waiting forever.
+		ae.mu.Lock()
+		ae.loading = false
+		ae.mu.Unlock()
+		return nil, nil, true
+	}
+
+	ae.mu.Lock()
+	v, err := ae.val, ae.err
+	ae.mu.Unlock()
+	if v != nil {
+		return v, nil, false
 	}
 	if err != nil {
 		return nil, err, false
 	}
 	return nil, nil, true
-}
-
-// Cards returns home-page cards from cached snapshots only, kicking off
-// background reads for cold or stale projects so the page never waits on bd.
-func (s *Service) Cards(ctx context.Context) []model.ProjectCard {
-	ps := s.Reg.List()
-	cards := make([]model.ProjectCard, len(ps))
-	var wg sync.WaitGroup
-	for i := range ps {
-		i := i
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			card := model.ProjectCard{Project: ps[i]}
-			snap, err, loading := s.snapshotCached(ps[i].ID)
-			switch {
-			case err != nil:
-				card.Error = err.Error()
-			case snap != nil:
-				card.Snapshot = snap
-			default:
-				card.Loading = loading
-			}
-			cards[i] = card
-		}()
-	}
-	wg.Wait()
-	return cards
 }
 
 // LockedInfo describes a project's metadata even when bd fails.

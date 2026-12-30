@@ -1,4 +1,4 @@
-{{template "head" .}}{{template "topbar" .}}
+{{define "board_content"}}
 {{$p := .Project}}
 <div class="crumbs"><a href="/">Projects</a> <span>/</span> <a href="/p/{{$p.ID}}">{{$p.Name}}</a> <span>/</span> <span>Board</span></div>
 <div class="page-head">
@@ -61,4 +61,12 @@
   </section>
   {{end}}
 </div>
-{{template "foot" .}}
+{{end}}
+
+{{define "board_region"}}
+<div id="page-content" data-page-content>
+{{template "board_content" .}}
+</div>
+{{end}}
+
+{{template "head" .}}{{template "topbar" .}}{{template "board_region" .}}{{template "foot" .}}

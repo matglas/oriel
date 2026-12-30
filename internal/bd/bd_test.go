@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -155,5 +156,47 @@ esac`)
 	v, err := r.Version(context.Background())
 	if err != nil || v != "1.3.4" {
 		t.Fatalf("version = %q, err %v", v, err)
+	}
+}
+
+func TestRunnerLimitsConcurrentProcesses(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "bd")
+	markers := filepath.Join(dir, "markers.log")
+	script := "#!/bin/sh\necho start >> " + shellQuote(markers) + "\nsleep 0.15\necho end >> " + shellQuote(markers) + "\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r := &Runner{Bin: bin, Timeout: 2 * time.Second, MaxConcurrent: 1}
+	var wg sync.WaitGroup
+	errs := make(chan error, 2)
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := r.Run(context.Background(), "", "list", "--json")
+			errs <- err
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := os.ReadFile(markers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Fields(string(data))
+	want := []string{"start", "end", "start", "end"}
+	if len(lines) != len(want) {
+		t.Fatalf("markers = %v, want %v", lines, want)
+	}
+	for i := range want {
+		if lines[i] != want[i] {
+			t.Fatalf("markers = %v, want %v", lines, want)
+		}
 	}
 }

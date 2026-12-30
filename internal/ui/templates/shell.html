@@ -1,0 +1,117 @@
+{{define "loading_fragment"}}
+<div class="skeleton-page" data-loading-state="1" aria-busy="true">
+  {{if eq .View "overview"}}
+  <div class="sk-stats-grid">
+    {{range $i := (seq 6)}}<div class="sk sk-stat-card"></div>{{end}}
+  </div>
+  <div class="cols">
+    <div class="col-main">
+      <div class="sk sk-card-lg"></div>
+      <div class="sk sk-card"></div>
+      <div class="sk sk-card"></div>
+    </div>
+    <div class="col-side">
+      <div class="sk sk-card-sm"></div>
+      <div class="sk sk-card"></div>
+      <div class="sk sk-card-sm"></div>
+    </div>
+  </div>
+  {{else if eq .View "issues"}}
+  {{template "skeleton_filters" .}}
+  <div class="sk-table-panel">
+    {{range $i := (seq 5)}}<div class="sk sk-table-row"></div>{{end}}
+  </div>
+  {{else if eq .View "board"}}
+  {{template "skeleton_filters" .}}
+  <div class="board">
+    {{range $i := (seq 5)}}
+    <div class="sk-board-col-panel">
+      <div class="sk sk-board-card"></div>
+      <div class="sk sk-board-card"></div>
+      <div class="sk sk-board-card"></div>
+    </div>
+    {{end}}
+  </div>
+  {{else if eq .View "graph"}}
+  {{template "skeleton_filters" .}}
+  <div class="sk sk-graph-canvas"></div>
+  {{else if eq .View "epics"}}
+  <div class="epic-cards">
+    {{range $i := (seq 3)}}
+    <div class="sk-epic-panel">
+      <div class="sk sk-epic-head"></div>
+      <div class="sk sk-epic-body"></div>
+      <div class="sk sk-epic-body"></div>
+    </div>
+    {{end}}
+  </div>
+  {{else if eq .View "health"}}
+  <div class="sk sk-banner"></div>
+  <div class="cols">
+    <div class="col-main">
+      <div class="sk sk-card-lg"></div>
+      <div class="sk sk-card"></div>
+    </div>
+    <div class="col-side">
+      <div class="sk sk-card"></div>
+      <div class="sk sk-card-sm"></div>
+    </div>
+  </div>
+  {{else if eq .View "memories"}}
+  {{template "skeleton_filters" .}}
+  <div class="memory-grid">
+    {{range $i := (seq 3)}}<div class="sk sk-memory-card"></div>{{end}}
+  </div>
+  {{else if eq .View "issue"}}
+  <div class="detail-page">
+    <div class="sk sk-detail-head"></div>
+    <div class="panel-cols">
+      <div class="panel-main">
+        <div class="sk sk-detail-card"></div>
+        <div class="sk sk-detail-card sk-detail-card-sm"></div>
+        <div class="sk sk-detail-card sk-detail-card-sm"></div>
+      </div>
+      <div class="panel-side">
+        <div class="sk sk-detail-card"></div>
+        <div class="sk sk-detail-card sk-detail-card-sm"></div>
+      </div>
+    </div>
+  </div>
+  {{else}}
+  {{template "skeleton_filters" .}}
+  <div class="sk-table-panel">
+    {{range $i := (seq 5)}}<div class="sk sk-table-row"></div>{{end}}
+  </div>
+  {{end}}
+</div>
+{{end}}
+
+{{define "skeleton_filters"}}
+<div class="sk-filter-row" aria-hidden="true">
+  <div class="sk sk-filter-field"></div>
+  <div class="sk sk-filter-field"></div>
+  <div class="sk sk-filter-field"></div>
+  <div class="sk sk-filter-search"></div>
+  <div class="sk sk-filter-button"></div>
+</div>
+{{end}}
+
+{{define "fragment_error"}}
+<div class="card error-card" data-async-error="1">
+  <h2>{{.Title}}</h2>
+  {{if .Detail}}<p class="lead">{{.Detail}}</p>{{end}}
+  {{if .Hint}}<p class="muted">{{.Hint}}</p>{{end}}
+  <div class="card-actions">
+    <a class="btn primary" href="{{.RetryURL}}">Retry</a>
+    <a class="btn" href="/">All projects</a>
+  </div>
+</div>
+{{end}}
+
+{{define "shell_page"}}
+{{template "head" .}}{{template "topbar" .}}
+<div id="page-content" data-page-content data-async-src="{{.AsyncSrc}}" data-async-loading="1">
+  {{template "loading_fragment" .}}
+</div>
+{{template "foot" .}}
+{{end}}

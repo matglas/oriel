@@ -61,6 +61,30 @@ type errorPage struct {
 	Hint   string
 }
 
+// shellView is the lightweight page frame rendered while project data loads
+// in the background. The page content is filled in by app.js from AsyncSrc.
+type shellView struct {
+	base
+	AsyncSrc string
+}
+
+// fragmentErrorView renders an error fragment that can replace a loading
+// region without reloading the whole page.
+type fragmentErrorView struct {
+	Title    string
+	Detail   string
+	Hint     string
+	RetryURL string
+}
+
+// panelLoadingView is the placeholder <aside> shown while an issue detail
+// loads in the side panel or on the detail page.
+type panelLoadingView struct {
+	base
+	IssueID  string
+	AsyncSrc string
+}
+
 // New builds a Server and registers all routes.
 func New(svc *service.Service, version string) (*Server, error) {
 	s := &Server{
@@ -90,7 +114,14 @@ func New(svc *service.Service, version string) (*Server, error) {
 			}
 			return b
 		},
-		"truncate":   truncate,
+		"truncate": truncate,
+		"seq": func(n int) []int {
+			out := make([]int, n)
+			for i := range out {
+				out[i] = i
+			}
+			return out
+		},
 		"join":       strings.Join,
 		"markdown":   s.markdown,
 		"prettyJSON": prettyJSON,
@@ -311,6 +342,40 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, name
 	_, _ = buf.WriteTo(w)
 }
 
+func isFragmentRequest(r *http.Request) bool {
+	return r.URL.Query().Get("fragment") == "1"
+}
+
+// fragmentURL returns the current path with fragment=1 and the existing query
+// (filters, panel, tab, ...) preserved.
+func fragmentURL(r *http.Request) string {
+	q := r.URL.Query()
+	q.Set("fragment", "1")
+	return r.URL.Path + "?" + q.Encode()
+}
+
+func (s *Server) renderPending(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusAccepted)
+}
+
+func (s *Server) renderFragmentError(w http.ResponseWriter, r *http.Request, title, detail, hint string) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	v := fragmentErrorView{Title: title, Detail: detail, Hint: hint, RetryURL: r.URL.RequestURI()}
+	if err := s.tmpl.ExecuteTemplate(w, "fragment_error", v); err != nil {
+		log.Printf("template fragment_error: %v", err)
+	}
+}
+
+func (s *Server) renderShell(w http.ResponseWriter, r *http.Request, active, view, title string) {
+	v := shellView{
+		base:     s.base(r, title, active, view),
+		AsyncSrc: fragmentURL(r),
+	}
+	s.render(w, r, http.StatusOK, "shell_page", v)
+}
+
 func (s *Server) renderError(w http.ResponseWriter, r *http.Request, status int, title, detail string) {
 	data := errorPage{Code: status, Detail: detail}
 	if r != nil {
@@ -349,12 +414,11 @@ func (s *Server) handleRevision(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	// Snapshot returns the cached copy immediately when warm and schedules a
-	// background refresh once it is older than TTL; that is what keeps an
-	// idle, open page live without blocking the poll on bd.
-	snap, err := s.svc.Snapshot(r.Context(), id)
-	if err != nil || snap == nil {
-		fmt.Fprint(w, `{"revision":"","age_ms":0}`)
+	// SnapshotCached never waits on bd; it returns the cached copy and
+	// schedules a background refresh when cold or stale.
+	snap, _, loading := s.svc.SnapshotCached(id)
+	if snap == nil {
+		fmt.Fprintf(w, `{"revision":"","age_ms":0,"loading":%t}`, loading)
 		return
 	}
 	age := time.Since(snap.FetchedAt).Milliseconds()

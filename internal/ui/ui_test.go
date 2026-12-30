@@ -1,14 +1,17 @@
 package ui
 
 import (
+	"html"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/matglas/oriel/internal/bd"
 	"github.com/matglas/oriel/internal/projects"
@@ -109,7 +112,9 @@ func setup(t *testing.T) testEnv {
 	return testEnv{srv: ts, client: client, dir: root, svc: svc}
 }
 
-func get(t *testing.T, e testEnv, path string) (*http.Response, string) {
+var asyncSrcPattern = regexp.MustCompile(`data-async-src="([^"]+)"`)
+
+func getRaw(t *testing.T, e testEnv, path string) (*http.Response, string) {
 	t.Helper()
 	res, err := e.client.Get(e.srv.URL + path)
 	if err != nil {
@@ -118,6 +123,30 @@ func get(t *testing.T, e testEnv, path string) (*http.Response, string) {
 	defer res.Body.Close()
 	body, _ := io.ReadAll(res.Body)
 	return res, string(body)
+}
+
+// get follows an async loading placeholder the way app.js does, so tests that
+// assert page content exercise the same fragment endpoint a browser polls.
+func get(t *testing.T, e testEnv, path string) (*http.Response, string) {
+	t.Helper()
+	res, body := getRaw(t, e, path)
+	m := asyncSrcPattern.FindStringSubmatch(body)
+	if len(m) != 2 {
+		return res, body
+	}
+	src := html.UnescapeString(m[1])
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		fragRes, fragBody := getRaw(t, e, src)
+		if fragRes.StatusCode == http.StatusAccepted {
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for async fragment %s", src)
+			}
+			time.Sleep(20 * time.Millisecond)
+			continue
+		}
+		return res, fragBody
+	}
 }
 
 func TestHomeAndCastle(t *testing.T) {
@@ -149,7 +178,7 @@ func TestProjectPages(t *testing.T) {
 		{"/p/demo", []string{"Epic", "Ready now", "First task", "2", "Priority"}},
 		{"/p/demo/issues", []string{"First task", "Second bug", "blocked by", "launch"}},
 		{"/p/demo/board", []string{"Board", "Ready", "Second bug"}},
-		{"/p/demo/graph?all=1", []string{"<svg", "p-1", "graph-edges", "dep-blocks"}},
+		{"/p/demo/graph?all=1", []string{"<svg", "p-1", "graph-edges", "dep-blocks", "data-from=", "data-to=", "data-id="}},
 		{"/p/demo/epics", []string{"Epic", "1/2 done", "50%"}},
 		{"/p/demo/health", []string{"1.3.4", "Acceptance Criteria", "Stale issues", "embedded"}},
 		{"/p/demo/memories", []string{"key-one", "memory text"}},
@@ -522,5 +551,102 @@ func TestBoardDefaultAndClosedBehavior(t *testing.T) {
 	}
 	if strings.Contains(ignored, "status=closed") || strings.Contains(ignored, "priority=P0") {
 		t.Error("issues-only params leaked into board toggle links")
+	}
+}
+
+func waitFragment(t *testing.T, e testEnv, src string) (int, string) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		res, body := getRaw(t, e, src)
+		if res.StatusCode == http.StatusAccepted {
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for async fragment %s", src)
+			}
+			time.Sleep(20 * time.Millisecond)
+			continue
+		}
+		return res.StatusCode, body
+	}
+}
+
+func TestColdPagesRenderLoadingShellAndLoadFragment(t *testing.T) {
+	cases := []struct {
+		path      string
+		frag      string
+		wantShell string
+		want      string
+	}{
+		{"/p/demo", "/p/demo?fragment=1", "skeleton-page", "First task"},
+		{"/p/demo/issues", "/p/demo/issues?fragment=1", "skeleton-page", "Second bug"},
+		{"/p/demo/board", "/p/demo/board?fragment=1", "skeleton-page", "board-title\">Ready"},
+		{"/p/demo/health", "/p/demo/health?fragment=1", "skeleton-page", "Acceptance Criteria"},
+		{"/p/demo/memories", "/p/demo/memories?fragment=1", "skeleton-page", "memory text"},
+	}
+	for _, tc := range cases {
+		e := setup(t)
+		res, body := getRaw(t, e, tc.path)
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s = %d, want 200 shell", tc.path, res.StatusCode)
+		}
+		if !strings.Contains(body, "data-async-src=") || !strings.Contains(body, tc.wantShell) {
+			t.Errorf("GET %s did not return a loading shell: %s", tc.path, body[:min(len(body), 300)])
+		}
+		if strings.Contains(strings.ToLower(body), "loading in the background") || strings.Contains(body, "Reading project data") {
+			t.Errorf("GET %s kept loading status text: %s", tc.path, body[:min(len(body), 300)])
+		}
+		if strings.Contains(body, tc.want) && tc.path != "/p/demo/board" {
+			t.Errorf("GET %s rendered data synchronously instead of asynchronously", tc.path)
+		}
+		code, frag := waitFragment(t, e, tc.frag)
+		if code != http.StatusOK || !strings.Contains(frag, tc.want) {
+			t.Errorf("fragment %s = %d, missing %q", tc.frag, code, tc.want)
+		}
+		// Once warm, the full page renders with data directly.
+		_, warm := getRaw(t, e, tc.path)
+		if !strings.Contains(warm, tc.want) {
+			t.Errorf("warm GET %s missing %q", tc.path, tc.want)
+		}
+	}
+}
+
+func TestColdIssuePanelLoadsDynamically(t *testing.T) {
+	e := setup(t)
+	res, body := getRaw(t, e, "/p/demo/issues/p-1?panel=1")
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("panel status = %d", res.StatusCode)
+	}
+	if !strings.Contains(body, `<aside class="panel"`) || !strings.Contains(body, "data-async-src=") {
+		t.Fatalf("cold panel missing async loading placeholder: %s", body)
+	}
+	if strings.Contains(body, "Hello **world**") {
+		t.Fatal("cold panel rendered issue content synchronously")
+	}
+	code, frag := waitFragment(t, e, "/p/demo/issues/p-1?panel=1&fragment=1")
+	if code != http.StatusOK || !strings.Contains(frag, "First task") || strings.Contains(frag, "<html") {
+		t.Fatalf("warm panel fragment = %d: %s", code, frag)
+	}
+}
+
+func TestHomeCardsLoadDynamically(t *testing.T) {
+	e := setup(t)
+	_, raw := getRaw(t, e, "/")
+	if !strings.Contains(raw, `id="home-cards"`) || !strings.Contains(raw, `data-loading="1"`) {
+		t.Fatalf("cold home missing loading cards: %s", raw[:min(len(raw), 300)])
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	var frag string
+	for {
+		_, frag = getRaw(t, e, "/?fragment=cards")
+		if !strings.Contains(frag, `data-loading="1"`) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for home cards to load")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !strings.Contains(frag, "5 issues") {
+		t.Fatalf("loaded home cards missing issue count: %s", frag[:min(len(frag), 400)])
 	}
 }

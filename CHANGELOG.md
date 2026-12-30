@@ -6,6 +6,24 @@ All notable changes to oriel are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- LaunchAgent plist uses `ProcessType = Interactive` instead of `Background` so
+  `bd` subprocesses are not throttled into timeouts under load.
+- `bd` invocations are capped at two concurrent processes, and background work
+  runs through a priority two-worker queue instead of spawning goroutines per
+  request. User-facing views jump ahead of prewarm/low-priority refreshes.
+- A snapshot refresh is now one `bd list` call; counts are derived from the
+  issue list instead of a second `bd status` invocation, cutting cold-load
+  latency and bd work roughly in half.
+- Project data (overview, issues, board, graph, epics, health, memories, issue
+  detail/panels, and home cards) loads in the background. Pages render a
+  skeleton shell immediately (shimmering slate placeholders in the real layout)
+  and app.js swaps in the fragment when it is ready; derived views and issue
+  details are cached asynchronously too.
+- Revision polling for snapshot views swaps the page region in place instead
+  of reloading the whole document.
+
 ## [0.1.0] - 2026-12-22
 
 Initial public release.

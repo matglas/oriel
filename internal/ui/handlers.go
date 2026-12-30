@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -125,6 +124,8 @@ type graphNodeView struct {
 }
 
 type graphEdgeView struct {
+	From  string
+	To    string
 	Path  string
 	Class string
 	Type  string
@@ -172,6 +173,14 @@ type memoriesView struct {
 // ---------- home ----------
 
 func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("fragment") == "cards" {
+		v := homeView{
+			base:  s.base(r, "Projects", "projects", "home"),
+			Cards: s.svc.Cards(r.Context()),
+		}
+		s.render(w, r, http.StatusOK, "home_cards", v)
+		return
+	}
 	s.renderHome(w, r, http.StatusOK, "", "")
 }
 
@@ -251,34 +260,72 @@ func redirectBack(w http.ResponseWriter, r *http.Request, fallback string) {
 
 // ---------- project helpers ----------
 
-func (s *Server) loadSnap(w http.ResponseWriter, r *http.Request) (*model.Snapshot, bool) {
+// loadSnapState returns the cached snapshot if ready. Otherwise it either
+// renders the loading shell (full page) or a pending/error fragment and
+// returns false, so the request never waits on bd.
+func (s *Server) loadSnapState(w http.ResponseWriter, r *http.Request, active, view, title string) (*model.Snapshot, bool) {
 	id := r.PathValue("id")
 	if _, ok := s.svc.Project(id); !ok {
 		s.notFound(w, r)
 		return nil, false
 	}
-	snap, err := s.svc.Snapshot(r.Context(), id)
+	snap, err, loading := s.svc.SnapshotCached(id)
+	if snap != nil {
+		return snap, true
+	}
+	if isFragmentRequest(r) {
+		if err != nil {
+			s.renderProjectFragmentError(w, r, err)
+			return nil, false
+		}
+		if loading {
+			s.renderPending(w)
+			return nil, false
+		}
+		s.renderPending(w)
+		return nil, false
+	}
 	if err != nil {
 		s.renderProjectError(w, r, id, err)
 		return nil, false
 	}
-	return snap, true
+	s.renderShell(w, r, active, view, title)
+	return nil, false
+}
+
+func projectErrorParts(err error) (title, detail, hint string) {
+	title = "Could not read this project"
+	detail = err.Error()
+	var bdErr *bd.Error
+	if errors.As(err, &bdErr) {
+		title = bdErr.Message
+		if bdErr.Detail != "" {
+			detail = bdErr.Detail
+		}
+		hint = bdErr.Hint
+	}
+	return title, detail, hint
+}
+
+func (s *Server) renderProjectFragmentError(w http.ResponseWriter, r *http.Request, err error) {
+	title, detail, hint := projectErrorParts(err)
+	s.renderFragmentError(w, r, title, detail, hint)
 }
 
 func (s *Server) renderProjectError(w http.ResponseWriter, r *http.Request, id string, err error) {
 	base := s.base(r, "Project error", "", "project")
-	title := "Could not read this project"
-	detail := err.Error()
-	hint := ""
-	var bdErr *bd.Error
-	if errors.As(err, &bdErr) {
-		title = bdErr.Message
-		detail = bdErr.Detail
-		hint = bdErr.Hint
-	}
+	title, detail, hint := projectErrorParts(err)
 	ep := errorPage{base: base, Code: http.StatusBadGateway, Detail: detail, Hint: hint}
 	ep.Title = title
 	s.render(w, r, http.StatusBadGateway, "error.html", ep)
+}
+
+func (s *Server) renderPage(w http.ResponseWriter, r *http.Request, full, region string, data any) {
+	if isFragmentRequest(r) {
+		s.render(w, r, http.StatusOK, region, data)
+		return
+	}
+	s.render(w, r, http.StatusOK, full, data)
 }
 
 func ageLabel(t time.Time) string {
@@ -301,7 +348,13 @@ func ageLabel(t time.Time) string {
 // ---------- overview ----------
 
 func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
-	snap, ok := s.loadSnap(w, r)
+	id := r.PathValue("id")
+	p, ok := s.svc.Project(id)
+	if !ok {
+		s.notFound(w, r)
+		return
+	}
+	snap, ok := s.loadSnapState(w, r, "overview", "overview", p.Name)
 	if !ok {
 		return
 	}
@@ -370,7 +423,7 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 	if sum.Total == 0 && len(snap.Issues) > 0 {
 		v.StaleWarn = "bd status returned no counts; showing counts computed from the issue list."
 	}
-	s.render(w, r, http.StatusOK, "overview.html", v)
+	s.renderPage(w, r, "overview.html", "overview_region", v)
 }
 
 func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
@@ -379,9 +432,8 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 		s.notFound(w, r)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-	defer cancel()
-	if _, err := s.svc.Refresh(ctx, id); err != nil {
+	// Queue the refresh; the page keeps loading data in the background.
+	if err := s.svc.Refresh(r.Context(), id); err != nil {
 		http.Redirect(w, r, "/p/"+url.PathEscape(id)+"?error="+url.QueryEscape(err.Error()), http.StatusSeeOther)
 		return
 	}
@@ -569,7 +621,13 @@ func containsString(list []string, v string) bool {
 }
 
 func (s *Server) handleIssues(w http.ResponseWriter, r *http.Request) {
-	snap, ok := s.loadSnap(w, r)
+	id := r.PathValue("id")
+	_, ok := s.svc.Project(id)
+	if !ok {
+		s.notFound(w, r)
+		return
+	}
+	snap, ok := s.loadSnapState(w, r, "issues", "issues", "Issues")
 	if !ok {
 		return
 	}
@@ -578,7 +636,7 @@ func (s *Server) handleIssues(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, http.StatusOK, "issues_partial.html", v)
 		return
 	}
-	s.render(w, r, http.StatusOK, "issues.html", v)
+	s.renderPage(w, r, "issues.html", "issues_region", v)
 }
 
 // ---------- issue detail ----------
@@ -592,20 +650,40 @@ func (s *Server) handleIssue(w http.ResponseWriter, r *http.Request) {
 	}
 	tab := r.URL.Query().Get("tab")
 	withHistory := tab == "history"
-	detail, err := s.svc.Detail(r.Context(), projectID, issueID, withHistory)
+	panel := r.URL.Query().Get("panel") == "1"
+
+	detail, err, loading := s.svc.DetailCached(projectID, issueID, withHistory)
 	if err != nil {
-		var bdErr *bd.Error
-		if errors.As(err, &bdErr) {
-			switch bdErr.Kind {
-			case bd.KindNotFound:
-				s.renderError(w, r, http.StatusNotFound, "Issue not found", fmt.Sprintf("%s is not in this project's database.", issueID))
-				return
-			case bd.KindInvalid:
-				s.renderError(w, r, http.StatusBadRequest, "Invalid issue id", "Issue ids contain letters, digits, dots, dashes and underscores only.")
+		code, title, detailText, hint := detailErrorParts(issueID, err)
+		if panel {
+			http.Error(w, title+": "+detailText, code)
+			return
+		}
+		if isFragmentRequest(r) {
+			s.renderFragmentError(w, r, title, detailText, hint)
+			return
+		}
+		ep := errorPage{base: s.base(r, title, "", ""), Code: code, Detail: detailText, Hint: hint}
+		ep.Title = title
+		s.render(w, r, code, "error.html", ep)
+		return
+	}
+	if loading {
+		src := fragmentURL(r)
+		if panel {
+			if isFragmentRequest(r) {
+				s.renderPending(w)
 				return
 			}
+			v := panelLoadingView{base: s.base(r, issueID, "issues", "issue"), IssueID: issueID, AsyncSrc: src}
+			s.render(w, r, http.StatusOK, "panel_loading.html", v)
+			return
 		}
-		s.renderProjectError(w, r, projectID, err)
+		if isFragmentRequest(r) {
+			s.renderPending(w)
+			return
+		}
+		s.renderShell(w, r, "issues", "issue", issueID)
 		return
 	}
 	v := detailView{
@@ -613,16 +691,30 @@ func (s *Server) handleIssue(w http.ResponseWriter, r *http.Request) {
 		Detail:    detail,
 		Snap:      s.svc.Peek(projectID),
 		Tab:       tab,
-		PanelMode: r.URL.Query().Get("panel") == "1",
+		PanelMode: panel,
 	}
 	if withHistory {
 		v.History = historyRows(detail.History)
 	}
-	name := "detail.html"
-	if v.PanelMode {
-		name = "panel.html"
+	if panel {
+		s.render(w, r, http.StatusOK, "panel.html", v)
+		return
 	}
-	s.render(w, r, http.StatusOK, name, v)
+	s.renderPage(w, r, "detail.html", "detail_region", v)
+}
+
+func detailErrorParts(issueID string, err error) (code int, title, detail, hint string) {
+	var bdErr *bd.Error
+	if errors.As(err, &bdErr) {
+		switch bdErr.Kind {
+		case bd.KindInvalid:
+			return http.StatusBadRequest, "Invalid issue id", "Issue ids contain letters, digits, dots, dashes and underscores only.", ""
+		case bd.KindNotFound:
+			return http.StatusNotFound, "Issue not found", fmt.Sprintf("%s is not in this project's database.", issueID), ""
+		}
+	}
+	title, detail, hint = projectErrorParts(err)
+	return http.StatusBadGateway, title, detail, hint
 }
 
 func historyRows(entries []model.HistoryEntry) []historyRow {
@@ -705,7 +797,13 @@ func boardToggleHref(projectID string, f issueFilters, showClosed bool) string {
 }
 
 func (s *Server) handleBoard(w http.ResponseWriter, r *http.Request) {
-	snap, ok := s.loadSnap(w, r)
+	id := r.PathValue("id")
+	_, ok := s.svc.Project(id)
+	if !ok {
+		s.notFound(w, r)
+		return
+	}
+	snap, ok := s.loadSnapState(w, r, "board", "board", "Board")
 	if !ok {
 		return
 	}
@@ -769,13 +867,19 @@ func (s *Server) handleBoard(w http.ResponseWriter, r *http.Request) {
 		Options:          snapshotOptions(snap),
 		ClosedToggleHref: boardToggleHref(snap.Project.ID, f, !showClosed),
 	}
-	s.render(w, r, http.StatusOK, "board.html", v)
+	s.renderPage(w, r, "board.html", "board_region", v)
 }
 
 // ---------- epics ----------
 
 func (s *Server) handleEpics(w http.ResponseWriter, r *http.Request) {
-	snap, ok := s.loadSnap(w, r)
+	id := r.PathValue("id")
+	_, ok := s.svc.Project(id)
+	if !ok {
+		s.notFound(w, r)
+		return
+	}
+	snap, ok := s.loadSnapState(w, r, "epics", "epics", "Epics")
 	if !ok {
 		return
 	}
@@ -789,13 +893,19 @@ func (s *Server) handleEpics(w http.ResponseWriter, r *http.Request) {
 		Age:   ageLabel(snap.FetchedAt),
 		Epics: rows,
 	}
-	s.render(w, r, http.StatusOK, "epics.html", v)
+	s.renderPage(w, r, "epics.html", "epics_region", v)
 }
 
 // ---------- graph ----------
 
 func (s *Server) handleGraph(w http.ResponseWriter, r *http.Request) {
-	snap, ok := s.loadSnap(w, r)
+	id := r.PathValue("id")
+	_, ok := s.svc.Project(id)
+	if !ok {
+		s.notFound(w, r)
+		return
+	}
+	snap, ok := s.loadSnapState(w, r, "graph", "graph", "Graph")
 	if !ok {
 		return
 	}
@@ -867,7 +977,7 @@ func (s *Server) handleGraph(w http.ResponseWriter, r *http.Request) {
 			// Blocker is to the right (cycle or unstable layer): route around.
 			mid := (x1 + x2) / 2
 			path := fmt.Sprintf("M %d %d C %d %d, %d %d, %d %d", x1, y1, mid, y1, mid, y2, x2, y2)
-			edges = append(edges, graphEdgeView{Path: path, Class: "dep-" + e.Type, Type: e.Type, Title: e.Type})
+			edges = append(edges, graphEdgeView{From: e.From, To: e.To, Path: path, Class: "dep-" + e.Type, Type: e.Type, Title: e.Type})
 			continue
 		}
 		dx := x2 - x1
@@ -876,7 +986,7 @@ func (s *Server) handleGraph(w http.ResponseWriter, r *http.Request) {
 		}
 		c := dx / 2
 		path := fmt.Sprintf("M %d %d C %d %d, %d %d, %d %d", x1, y1, x1+c, y1, x2-c, y2, x2, y2)
-		edges = append(edges, graphEdgeView{Path: path, Class: "dep-" + e.Type, Type: e.Type, Title: e.Type})
+		edges = append(edges, graphEdgeView{From: e.From, To: e.To, Path: path, Class: "dep-" + e.Type, Type: e.Type, Title: e.Type})
 	}
 	v := graphView{
 		base:      s.base(r, "Graph", "graph", "graph"),
@@ -892,20 +1002,37 @@ func (s *Server) handleGraph(w http.ResponseWriter, r *http.Request) {
 		NodeCount: len(nodes),
 		EdgeCount: len(edges),
 	}
-	s.render(w, r, http.StatusOK, "graph.html", v)
+	s.renderPage(w, r, "graph.html", "graph_region", v)
 }
 
 // ---------- health ----------
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	projectID := r.PathValue("id")
-	if _, ok := s.svc.Project(projectID); !ok {
+	_, ok := s.svc.Project(projectID)
+	if !ok {
 		s.notFound(w, r)
 		return
 	}
-	hv, err := s.svc.Health(r.Context(), projectID)
-	if err != nil {
-		s.renderProjectError(w, r, projectID, err)
+	hv, err, loading := s.svc.HealthCached(projectID)
+	if hv == nil {
+		if isFragmentRequest(r) {
+			if err != nil {
+				s.renderProjectFragmentError(w, r, err)
+				return
+			}
+			s.renderPending(w)
+			return
+		}
+		if err != nil {
+			s.renderProjectError(w, r, projectID, err)
+			return
+		}
+		if loading {
+			s.renderShell(w, r, "health", "health", "Health")
+			return
+		}
+		s.renderPending(w)
 		return
 	}
 	v := healthPage{
@@ -913,19 +1040,32 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		Health: hv,
 		Age:    ageLabel(hv.FetchedAt),
 	}
-	s.render(w, r, http.StatusOK, "health.html", v)
+	s.renderPage(w, r, "health.html", "health_region", v)
 }
 
 // ---------- memories ----------
 
 func (s *Server) handleMemories(w http.ResponseWriter, r *http.Request) {
 	projectID := r.PathValue("id")
-	if _, ok := s.svc.Project(projectID); !ok {
+	_, ok := s.svc.Project(projectID)
+	if !ok {
 		s.notFound(w, r)
 		return
 	}
-	memories, err := s.svc.Memories(r.Context(), projectID)
-	if err != nil {
+	memories, err, loading := s.svc.MemoriesCached(projectID)
+	if loading && memories == nil {
+		if isFragmentRequest(r) {
+			s.renderPending(w)
+			return
+		}
+		s.renderShell(w, r, "memories", "memories", "Memories")
+		return
+	}
+	if err != nil && memories == nil {
+		if isFragmentRequest(r) {
+			s.renderProjectFragmentError(w, r, err)
+			return
+		}
 		s.renderProjectError(w, r, projectID, err)
 		return
 	}
@@ -946,5 +1086,5 @@ func (s *Server) handleMemories(w http.ResponseWriter, r *http.Request) {
 		Query:    query,
 		Age:      "just now",
 	}
-	s.render(w, r, http.StatusOK, "memories.html", v)
+	s.renderPage(w, r, "memories.html", "memories_region", v)
 }

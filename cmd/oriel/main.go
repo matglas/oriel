@@ -180,6 +180,7 @@ func cmdServe(args []string) error {
 	svc.TTL = cfg.PollInterval()
 	if v, err := runner.Version(context.Background()); err == nil {
 		log.Printf("bd %s via %s", v, bdBin)
+		svc.SetVersion(v)
 	} else {
 		log.Printf("warning: %v", err)
 	}

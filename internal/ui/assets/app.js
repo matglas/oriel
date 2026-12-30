@@ -11,9 +11,120 @@
   function $(sel, root) { return (root || document).querySelector(sel); }
   function $all(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
 
-  /* ---------- auto-refresh while home cards are still loading ---------- */
-  if (document.querySelector('[data-loading="1"]')) {
-    setTimeout(function () { window.location.reload(); }, 2000);
+  /* ---------- background loading of page regions and panels ---------- */
+
+  function activateAsync(root) {
+    if (!root) return;
+    var found = [];
+    if (root.matches && root.matches('[data-async-src]')) found.push(root);
+    $all('[data-async-src]', root).forEach(function (el) { found.push(el); });
+    found.forEach(loadAsync);
+  }
+
+  function loadAsync(el) {
+    if (!el || !el.isConnected || el.__orielLoading) return;
+    var src = el.getAttribute('data-async-src');
+    if (!src) return;
+    el.__orielLoading = true;
+    fetch(src, { headers: { 'X-Requested-With': 'oriel' }, cache: 'no-store' })
+      .then(function (res) {
+        if (!el.isConnected) return null;
+        if (res.status === 202) {
+          el.__orielLoading = false;
+          el.__orielTries = (el.__orielTries || 0) + 1;
+          clearTimeout(el.__orielRetry);
+          // Poll quickly at first so a ~300ms bd read feels immediate, then
+          // back off slightly if the machine is slow.
+          var delay = Math.min(750, 150 * el.__orielTries);
+          el.__orielRetry = setTimeout(function () {
+            if (el.isConnected) loadAsync(el);
+          }, delay);
+          return null;
+        }
+        if (!res.ok) {
+          return res.text().then(function (text) {
+            throw new Error((text || '').trim() || ('HTTP ' + res.status));
+          });
+        }
+        return res.text();
+      })
+      .then(function (html) {
+        if (html === null || html === undefined || !el.isConnected) return;
+        clearTimeout(el.__orielRetry);
+        el.__orielTries = 0;
+        var holder = document.createElement('div');
+        holder.innerHTML = html;
+        var fresh = holder.firstElementChild;
+        if (!fresh) {
+          el.__orielLoading = false;
+          return;
+        }
+        el.replaceWith(fresh);
+        initAfterSwap(fresh);
+      })
+      .catch(function (err) {
+        el.__orielLoading = false;
+        if (!el.isConnected) return;
+        clearTimeout(el.__orielRetry);
+        var box = el.querySelector('[data-loading-state="1"], .loading-state');
+        if (box) {
+          box.classList.add('loading-error');
+          var title = box.querySelector('.empty-title');
+          if (title) title.textContent = 'Could not load this view';
+          var msg = box.querySelector('p.muted');
+          if (msg) msg.textContent = (err && err.message) ? err.message : 'Request failed. Retrying…';
+        }
+        el.__orielRetry = setTimeout(function () {
+          if (el.isConnected) loadAsync(el);
+        }, 3000);
+      });
+  }
+
+  function initAfterSwap(root) {
+    initIssueFilters();
+    initGraph();
+    activateAsync(root || document);
+    if (view === 'projects') startHomePolling();
+  }
+
+  /* ---------- home cards: poll in the background while loading ---------- */
+
+  var homeTimer = null;
+  var homeTries = 0;
+
+  function startHomePolling() {
+    var region = document.getElementById('home-cards');
+    if (!region) return;
+    var loading = !!region.querySelector('[data-loading="1"]');
+    var errored = !!region.querySelector('[data-card-error="1"]');
+    if (!loading && !errored) {
+      homeTries = 0;
+      return;
+    }
+    var delay = loading ? Math.min(750, 150 + 150 * homeTries) : 4000;
+    clearTimeout(homeTimer);
+    homeTimer = setTimeout(function () {
+      homeTries++;
+      fetch('/?fragment=cards', { headers: { 'X-Requested-With': 'oriel' }, cache: 'no-store' })
+        .then(function (res) {
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          return res.text();
+        })
+        .then(function (html) {
+          var holder = document.createElement('div');
+          holder.innerHTML = html;
+          var fresh = holder.firstElementChild;
+          var cur = document.getElementById('home-cards');
+          if (!fresh || !cur) return;
+          cur.replaceWith(fresh);
+          initAfterSwap(fresh);
+          startHomePolling();
+        })
+        .catch(function () {
+          clearTimeout(homeTimer);
+          homeTimer = setTimeout(startHomePolling, 3000);
+        });
+    }, delay);
   }
 
   /* ---------- confirmations ---------- */
@@ -72,7 +183,7 @@
   });
 
   /* ---------- issue filters (partial swap) ---------- */
-  var filterForm = $('[data-filter-form]');
+  var filterForm = null;
   var issuesSeq = 0;
   var issuesAbort = null;
 
@@ -88,6 +199,7 @@
   }
 
   function formURL() {
+    if (!filterForm) return window.location.pathname + window.location.search;
     var params = paramsFromForm(filterForm, false);
     return filterForm.getAttribute('action') + (params.toString() ? '?' + params.toString() : '');
   }
@@ -141,16 +253,20 @@
       });
   }
 
-  if (filterForm) {
-    filterForm.addEventListener('submit', function (ev) {
+  function initIssueFilters() {
+    var form = $('[data-filter-form]');
+    filterForm = form;
+    if (!form || form.__orielBound) return;
+    form.__orielBound = true;
+    form.addEventListener('submit', function (ev) {
       ev.preventDefault();
       loadIssues(formURL(), true);
     });
-    filterForm.addEventListener('change', function (ev) {
+    form.addEventListener('change', function (ev) {
       if (ev.target.type === 'search') return;
       loadIssues(formURL(), true);
     });
-    var search = filterForm.querySelector('input[type="search"]');
+    var search = form.querySelector('input[type="search"]');
     if (search) {
       var timer = null;
       search.addEventListener('input', function () {
@@ -192,6 +308,7 @@
       if (wasOpen) history.replaceState({ panel: true }, '', url);
       else history.pushState({ panel: true }, '', url);
     }
+    activateAsync(panelHost);
     var panel = $('.panel', panelHost);
     if (panel) panel.scrollTop = 0;
   }
@@ -293,6 +410,31 @@
 
   /* ---------- live revision polling ---------- */
   var liveViews = { issues: true, overview: true, board: true, epics: true };
+
+  function refreshMainRegion() {
+    var cur = document.getElementById('page-content');
+    if (!cur) return;
+    var u = new URL(window.location.href);
+    u.searchParams.set('fragment', '1');
+    fetch(u.pathname + u.search, { headers: { 'X-Requested-With': 'oriel' }, cache: 'no-store' })
+      .then(function (res) {
+        if (res.status === 202) return null;
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.text();
+      })
+      .then(function (html) {
+        if (!html) return;
+        var holder = document.createElement('div');
+        holder.innerHTML = html;
+        var fresh = holder.firstElementChild;
+        var current = document.getElementById('page-content');
+        if (!fresh || !current) return;
+        current.replaceWith(fresh);
+        initAfterSwap(fresh);
+      })
+      .catch(function () {});
+  }
+
   if (projectID && liveViews[view]) {
     var baseline = null;
     var inFlight = false;
@@ -311,7 +453,7 @@
             var url = filterForm ? formURL() : window.location.pathname + window.location.search;
             loadIssues(url, false);
           } else {
-            window.location.reload();
+            refreshMainRegion();
           }
         })
         .catch(function () { inFlight = false; });
@@ -323,8 +465,10 @@
   }
 
   /* ---------- dependency graph pan/zoom ---------- */
-  var svg = document.getElementById('dep-graph');
-  if (svg) {
+  function initGraph() {
+    var svg = document.getElementById('dep-graph');
+    if (!svg || svg.__orielGraphBound) return;
+    svg.__orielGraphBound = true;
     var wrap = document.getElementById('graph-wrap');
     var W = parseFloat(svg.getAttribute('data-w')) || 1000;
     var H = parseFloat(svg.getAttribute('data-h')) || 600;
@@ -343,7 +487,13 @@
     wrap.addEventListener('wheel', function (ev) {
       ev.preventDefault();
       var p = toSvg(ev.clientX, ev.clientY);
-      var factor = ev.deltaY > 0 ? 1.12 : 1 / 1.12;
+      // Trackpads emit many small deltaY events, while mouse wheels emit one
+      // large notch. Scale exponentially so both feel proportional.
+      var delta = ev.deltaY;
+      if (ev.deltaMode === 1) delta *= 16;
+      else if (ev.deltaMode === 2) delta *= 400;
+      delta = Math.max(-200, Math.min(200, delta));
+      var factor = Math.exp(delta * 0.0015);
       var nw = Math.max(120, Math.min(W * 4, vb.w * factor));
       var nh = nw * (H / W);
       vb.x = p.x - (p.x - vb.x) * (nw / vb.w);
@@ -356,12 +506,17 @@
       dragging = true; moved = false;
       startX = ev.clientX; startY = ev.clientY; startVX = vb.x; startVY = vb.y;
       wrap.classList.add('dragging');
-      if (wrap.setPointerCapture) { try { wrap.setPointerCapture(ev.pointerId); } catch (e) {} }
     });
     wrap.addEventListener('pointermove', function (ev) {
       if (!dragging) return;
       var dx = ev.clientX - startX, dy = ev.clientY - startY;
-      if (Math.abs(dx) + Math.abs(dy) > 4) moved = true;
+      if (!moved) {
+        if (Math.abs(dx) + Math.abs(dy) <= 4) return;
+        moved = true;
+        // Capture only once a real drag starts so a plain click still hits
+        // the node link and navigates to the issue.
+        if (wrap.setPointerCapture) { try { wrap.setPointerCapture(ev.pointerId); } catch (e) {} }
+      }
       var r = svg.getBoundingClientRect();
       var scale = Math.min(r.width / vb.w, r.height / vb.h);
       vb.x = startVX - dx / scale;
@@ -385,5 +540,66 @@
     }, true);
     var fit = document.getElementById('graph-fit');
     if (fit) fit.addEventListener('click', function () { vb = { x: 0, y: 0, w: W, h: H }; apply(); });
+
+    // Hovering a node lights up the trail through its parents (blockers).
+    var outEdges = {};
+    var edgeEls = Array.prototype.slice.call(svg.querySelectorAll('.graph-edges .edge'));
+    edgeEls.forEach(function (el) {
+      var from = el.getAttribute('data-from');
+      var to = el.getAttribute('data-to');
+      if (!from || !to) return;
+      (outEdges[from] = outEdges[from] || []).push({ to: to, el: el });
+    });
+    var nodeLinks = Array.prototype.slice.call(svg.querySelectorAll('.gnode-link'));
+    var trailNodes = {};
+    var trailEdges = [];
+    var clearTrail = function () {
+      svg.classList.remove('trail-hover');
+      nodeLinks.forEach(function (a) { a.classList.remove('trail-hl'); });
+      trailEdges.forEach(function (el) { el.classList.remove('trail-hl'); });
+      trailNodes = {};
+      trailEdges = [];
+    };
+    var showTrail = function (id) {
+      clearTrail();
+      if (!id) return;
+      var stack = [id];
+      trailNodes[id] = true;
+      while (stack.length) {
+        var cur = stack.pop();
+        var list = outEdges[cur] || [];
+        for (var i = 0; i < list.length; i++) {
+          if (!trailNodes[list[i].to]) {
+            trailNodes[list[i].to] = true;
+            stack.push(list[i].to);
+          }
+        }
+      }
+      nodeLinks.forEach(function (a) {
+        if (trailNodes[a.getAttribute('data-id')]) a.classList.add('trail-hl');
+      });
+      edgeEls.forEach(function (el) {
+        var from = el.getAttribute('data-from');
+        var to = el.getAttribute('data-to');
+        if (trailNodes[from] && trailNodes[to]) {
+          el.classList.add('trail-hl');
+          trailEdges.push(el);
+        }
+      });
+      svg.classList.add('trail-hover');
+    };
+    nodeLinks.forEach(function (link) {
+      var id = link.getAttribute('data-id');
+      link.addEventListener('mouseenter', function () { showTrail(id); });
+      link.addEventListener('mouseleave', clearTrail);
+      link.addEventListener('focus', function () { showTrail(id); });
+      link.addEventListener('blur', clearTrail);
+    });
   }
+
+  /* ---------- boot ---------- */
+  initIssueFilters();
+  initGraph();
+  activateAsync(document);
+  if (view === 'projects') startHomePolling();
 })();

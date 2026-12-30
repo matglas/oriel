@@ -1,0 +1,23 @@
+{{$p := .Project}}
+<aside class="panel" aria-label="Issue {{.IssueID}}" data-async-src="{{.AsyncSrc}}" data-async-loading="1" aria-busy="true">
+  <div class="panel-head">
+    <div class="panel-top">
+      <div class="panel-id"><span class="mono">{{.IssueID}}</span></div>
+      <a class="panel-close" href="/p/{{$p.ID}}/issues" data-panel-close aria-label="Close issue panel" title="Close (Esc)">×</a>
+    </div>
+  </div>
+  <div class="panel-body">
+    <div class="sk sk-panel-header"></div>
+    <div class="panel-cols">
+      <div class="panel-main">
+        <div class="sk sk-detail-card"></div>
+        <div class="sk sk-detail-card sk-detail-card-sm"></div>
+        <div class="sk sk-detail-card sk-detail-card-sm"></div>
+      </div>
+      <div class="panel-side">
+        <div class="sk sk-detail-card"></div>
+        <div class="sk sk-detail-card sk-detail-card-sm"></div>
+      </div>
+    </div>
+  </div>
+</aside>

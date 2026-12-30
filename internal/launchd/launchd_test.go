@@ -57,6 +57,7 @@ func TestPlistContents(t *testing.T) {
 		filepath.Join(home, "Library", "Logs", "oriel", "serve.log"),
 		filepath.Join(home, "Library", "Logs", "oriel", "serve.err.log"),
 		"<key>KeepAlive</key>", "<key>RunAtLoad</key>",
+		"<key>ProcessType</key>", "<string>Interactive</string>",
 		"<key>LimitLoadToSessionType</key>", "Aqua",
 		"<key>ORIEL_LOG_DIR</key>",
 		filepath.Join(home, "Library", "Logs", "oriel"),

@@ -1,4 +1,4 @@
-{{template "head" .}}{{template "topbar" .}}
+{{define "epics_content"}}
 {{$p := .Project}}
 <div class="crumbs"><a href="/">Projects</a> <span>/</span> <a href="/p/{{$p.ID}}">{{$p.Name}}</a> <span>/</span> <span>Epics</span></div>
 <div class="page-head">
@@ -53,4 +53,12 @@
 {{else}}
 <div class="empty"><p class="empty-title">No epics</p><p>This project has no issues with type <code>epic</code>.</p></div>
 {{end}}
-{{template "foot" .}}
+{{end}}
+
+{{define "epics_region"}}
+<div id="page-content" data-page-content>
+{{template "epics_content" .}}
+</div>
+{{end}}
+
+{{template "head" .}}{{template "topbar" .}}{{template "epics_region" .}}{{template "foot" .}}

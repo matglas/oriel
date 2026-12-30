@@ -362,12 +362,12 @@ body.panel-open { overflow: hidden; }
 .panel-cols { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 14px; align-items: start; }
 .panel-main, .panel-side { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .panel .card { padding: 14px 16px; }
-.detail-page { max-width: 1180px; margin: 0 auto; }
+.detail-page { max-width: none; margin: 0; }
 .detail-page .panel { position: static; width: auto; max-height: none; border-left: 0; box-shadow: none; background: transparent; overflow: visible; }
 .detail-page .panel-head { position: static; background: transparent; padding: 0 0 8px; border-bottom: 1px solid var(--line); margin-bottom: 16px; }
 .detail-page .panel-close { display: none; }
 .detail-page .panel-body { padding: 0; }
-.detail-page .panel-cols { grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; }
+.detail-page .panel-cols { grid-template-columns: minmax(0, 1fr) 368px; gap: 16px; }
 
 .kv { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 6px 10px; margin: 0; font-size: 12px; }
 .kv dt { color: var(--dim); font-size: 11px; }
@@ -447,6 +447,11 @@ summary { cursor: pointer; color: var(--dim); font-size: 11.5px; }
 .gnode-meta { fill: var(--dim); font: 10px var(--mono); }
 .gnode-link:hover { text-decoration: none; }
 .gnode-link.dragged { pointer-events: none; }
+#dep-graph.trail-hover .graph-edges .edge { opacity: 0.14; }
+#dep-graph.trail-hover .graph-edges .edge.trail-hl { opacity: 1; stroke: var(--blue); stroke-width: 2; }
+#dep-graph.trail-hover .gnode-link { opacity: 0.28; }
+#dep-graph.trail-hover .gnode-link.trail-hl { opacity: 1; }
+#dep-graph.trail-hover .gnode-link.trail-hl .gnode-box { stroke: var(--blue); fill: var(--panel-2); stroke-width: 1.5; }
 
 /* ── health / memories ─────────────────────────────────── */
 
@@ -494,4 +499,67 @@ summary { cursor: pointer; color: var(--dim); font-size: 11.5px; }
 }
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }
+}
+
+
+
+/* ── loading skeletons ─────────────────────────────────── */
+
+.sk {
+  display: block; border-radius: var(--r);
+  background: linear-gradient(100deg, #181e27 0%, #181e27 35%, #1f2732 50%, #181e27 65%, #181e27 100%);
+  background-size: 300% 100%;
+  animation: sk-shimmer 5s linear infinite;
+  color: transparent; user-select: none;
+}
+
+@keyframes sk-shimmer {
+  0% { background-position: 0% 0; }
+  100% { background-position: 100% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sk { animation: none; background: #181e27; }
+}
+
+.sk-stats-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+.sk-stat-card { height: 68px; }
+.sk-card-lg { height: 160px; }
+.sk-card { height: 126px; }
+.sk-card-sm { height: 110px; }
+
+.sk-filter-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 14px; }
+.sk-filter-field { width: 116px; height: 36px; border-radius: 8px; }
+.sk-filter-search { flex: 1 1 220px; min-width: 180px; height: 36px; border-radius: 8px; }
+.sk-filter-button { width: 76px; height: 36px; border-radius: 8px; }
+
+.sk-table-panel { background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.sk-table-row { height: 42px; border-radius: 7px; }
+
+.sk-board-col-panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 10px; display: flex; flex-direction: column; gap: 8px; min-height: 160px; }
+.sk-board-card { height: 82px; border-radius: 8px; }
+
+.sk-graph-canvas { height: 520px; }
+
+.sk-epic-panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; }
+.sk-epic-head { height: 46px; border-radius: 8px; }
+.sk-epic-body { height: 32px; border-radius: 8px; }
+
+.sk-banner { height: 46px; }
+.sk-memory-card { height: 138px; }
+
+.sk-detail-head { height: 92px; margin-bottom: 16px; }
+.sk-detail-card { height: 160px; }
+.sk-detail-card-sm { height: 120px; }
+.sk-panel-header { height: 74px; margin-bottom: 14px; }
+
+.sk-home-stat { height: 48px; border-radius: 8px; }
+.sk-home-bar { height: 6px; border-radius: 4px; }
+
+@media (max-width: 900px) {
+  .sk-stats-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  .sk-card-lg, .sk-card, .sk-card-sm, .sk-detail-card, .sk-detail-card-sm { height: 100px; }
+  .sk-graph-canvas { height: 360px; }
 }

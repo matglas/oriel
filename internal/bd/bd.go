@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/matglas/oriel/internal/model"
@@ -50,10 +51,49 @@ func (e *Error) Error() string {
 
 var issueIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
+// ValidIssueID reports whether id is safe to pass to bd as an issue id.
+func ValidIssueID(id string) bool {
+	return issueIDPattern.MatchString(id)
+}
+
+// DefaultMaxConcurrent is the default number of simultaneous bd processes a
+// Runner allows. Embedded Dolt opens are memory-heavy; keeping the fan-out
+// small avoids starving the server and timing out under load.
+const DefaultMaxConcurrent = 2
+
 // Runner executes read-only bd commands.
 type Runner struct {
-	Bin     string
-	Timeout time.Duration
+	Bin           string
+	Timeout       time.Duration
+	MaxConcurrent int
+
+	semOnce sync.Once
+	sem     chan struct{}
+}
+
+func (r *Runner) acquire(ctx context.Context) (func(), error) {
+	r.semOnce.Do(func() {
+		n := r.MaxConcurrent
+		if n <= 0 {
+			n = DefaultMaxConcurrent
+		}
+		r.sem = make(chan struct{}, n)
+	})
+	select {
+	case r.sem <- struct{}{}:
+		return func() { <-r.sem }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func timeoutError(timeout time.Duration) *Error {
+	return &Error{
+		Kind:    KindTimeout,
+		Message: "bd timed out",
+		Detail:  fmt.Sprintf("no answer within %s", timeout),
+		Hint:    "An agent may be holding the database busy. The page will retry on the next refresh.",
+	}
 }
 
 // New returns a Runner using the given bd binary (or "bd" from PATH).
@@ -61,7 +101,7 @@ func New(bin string) *Runner {
 	if strings.TrimSpace(bin) == "" {
 		bin = "bd"
 	}
-	return &Runner{Bin: bin, Timeout: 20 * time.Second}
+	return &Runner{Bin: bin, Timeout: 20 * time.Second, MaxConcurrent: DefaultMaxConcurrent}
 }
 
 // Run executes bd read-only. dir is the project folder (passed as -C); an
@@ -73,6 +113,15 @@ func (r *Runner) Run(ctx context.Context, dir string, args ...string) ([]byte, e
 	}
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+
+	release, err := r.acquire(runCtx)
+	if err != nil {
+		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
+			return nil, timeoutError(timeout)
+		}
+		return nil, ctx.Err()
+	}
+	defer release()
 
 	full := []string{"--readonly", "--no-color"}
 	if dir != "" {
@@ -87,17 +136,12 @@ func (r *Runner) Run(ctx context.Context, dir string, args ...string) ([]byte, e
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	err := cmd.Run()
+	err = cmd.Run()
 	if err == nil {
 		return stdout.Bytes(), nil
 	}
 	if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
-		return nil, &Error{
-			Kind:    KindTimeout,
-			Message: "bd timed out",
-			Detail:  fmt.Sprintf("no answer within %s", timeout),
-			Hint:    "An agent may be holding the database busy. The page will retry on the next refresh.",
-		}
+		return nil, timeoutError(timeout)
 	}
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
@@ -285,7 +329,7 @@ func (r *Runner) Blocked(ctx context.Context, dir string) ([]model.Issue, error)
 
 // Show returns a full issue, optionally with comments.
 func (r *Runner) Show(ctx context.Context, dir, id string) (model.Issue, error) {
-	if !issueIDPattern.MatchString(id) {
+	if !ValidIssueID(id) {
 		return model.Issue{}, &Error{Kind: KindInvalid, Message: "Invalid issue id", Detail: id}
 	}
 	out, err := r.Run(ctx, dir, "show", id, "--json", "--include-comments")
@@ -308,7 +352,7 @@ func (r *Runner) Show(ctx context.Context, dir, id string) (model.Issue, error) 
 
 // History returns the issue's Dolt commit history.
 func (r *Runner) History(ctx context.Context, dir, id string) ([]model.HistoryEntry, error) {
-	if !issueIDPattern.MatchString(id) {
+	if !ValidIssueID(id) {
 		return nil, &Error{Kind: KindInvalid, Message: "Invalid issue id", Detail: id}
 	}
 	out, err := r.Run(ctx, dir, "history", id, "--json")

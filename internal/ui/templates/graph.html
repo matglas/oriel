@@ -1,4 +1,4 @@
-{{template "head" .}}{{template "topbar" .}}
+{{define "graph_content"}}
 {{$p := .Project}}
 <div class="crumbs"><a href="/">Projects</a> <span>/</span> <a href="/p/{{$p.ID}}">{{$p.Name}}</a> <span>/</span> <span>Graph</span></div>
 <div class="page-head">
@@ -40,7 +40,7 @@
 
 {{if .Nodes}}
 <div class="graph-toolbar">
-  <span class="dim">drag to pan · wheel to zoom · click a node to open it</span>
+  <span class="dim">drag to pan · wheel or pinch to zoom · hover a node to trace its parents · click a node to open it</span>
   <button class="btn" type="button" id="graph-fit">Fit</button>
 </div>
 <div class="graph-wrap" id="graph-wrap">
@@ -49,11 +49,11 @@
       <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#5d6673"/></marker>
     </defs>
     <g class="graph-edges">
-      {{range .Edges}}<path class="edge {{.Class}}" d="{{.Path}}" marker-end="url(#arrow)"><title>{{.Title}}</title></path>{{end}}
+      {{range .Edges}}<path class="edge {{.Class}}" d="{{.Path}}" data-from="{{.From}}" data-to="{{.To}}" marker-end="url(#arrow)"><title>{{.Title}}</title></path>{{end}}
     </g>
     <g class="graph-nodes">
       {{range .Nodes}}
-      <a href="{{.Href}}" class="gnode-link">
+      <a href="{{.Href}}" class="gnode-link" data-id="{{.ID}}">
         <g class="gnode {{.Class}}" transform="translate({{.X}},{{.Y}})">
           <title>{{.ID}} · {{.Title}} · {{statusLabel .Status}}</title>
           <rect class="gnode-box" width="{{.W}}" height="{{.H}}" rx="9"></rect>
@@ -72,4 +72,12 @@
   <p>{{.Notice}}</p>
 </div>
 {{end}}
-{{template "foot" .}}
+{{end}}
+
+{{define "graph_region"}}
+<div id="page-content" data-page-content>
+{{template "graph_content" .}}
+</div>
+{{end}}
+
+{{template "head" .}}{{template "topbar" .}}{{template "graph_region" .}}{{template "foot" .}}

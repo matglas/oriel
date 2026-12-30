@@ -1,4 +1,4 @@
-{{template "head" .}}{{template "topbar" .}}
+{{define "memories_content"}}
 {{$p := .Project}}
 <div class="crumbs"><a href="/">Projects</a> <span>/</span> <a href="/p/{{$p.ID}}">{{$p.Name}}</a> <span>/</span> <span>Memories</span></div>
 <div class="page-head">
@@ -35,4 +35,12 @@
   <p>{{if .Query}}Try a different search term.{{else}}This project has no entries from <code>bd memories</code>.{{end}}</p>
 </div>
 {{end}}
-{{template "foot" .}}
+{{end}}
+
+{{define "memories_region"}}
+<div id="page-content" data-page-content>
+{{template "memories_content" .}}
+</div>
+{{end}}
+
+{{template "head" .}}{{template "topbar" .}}{{template "memories_region" .}}{{template "foot" .}}

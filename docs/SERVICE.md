@@ -7,6 +7,13 @@ System Settings → General → Login Items and Allow in Background.
 This is a login service, not a boot service. It starts in the Aqua session
 (`LimitLoadToSessionType = Aqua`), not before login.
 
+The plist sets `ProcessType = Interactive`. oriel is a local web UI whose
+requests launch `bd` (embedded Dolt) subprocesses; the `Background`
+classification throttles CPU and I/O hard enough that `bd` calls can exceed
+oriel's 20s timeout on a loaded machine. `Standard` still applies light
+resource limits, so the interactive classification matches the app-like
+responsiveness the UI needs.
+
 ## Run install yourself, outside nono
 
 The agent sandbox cannot write `~/Library/LaunchAgents` or talk to your launchd

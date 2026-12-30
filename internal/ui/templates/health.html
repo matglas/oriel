@@ -1,4 +1,4 @@
-{{template "head" .}}{{template "topbar" .}}
+{{define "health_content"}}
 {{$p := .Project}}{{$h := .Health}}
 <div class="crumbs"><a href="/">Projects</a> <span>/</span> <a href="/p/{{$p.ID}}">{{$p.Name}}</a> <span>/</span> <span>Health</span></div>
 <div class="page-head">
@@ -89,4 +89,12 @@
     </section>
   </div>
 </div>
-{{template "foot" .}}
+{{end}}
+
+{{define "health_region"}}
+<div id="page-content" data-page-content>
+{{template "health_content" .}}
+</div>
+{{end}}
+
+{{template "head" .}}{{template "topbar" .}}{{template "health_region" .}}{{template "foot" .}}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -127,5 +128,68 @@ func TestCardsDoNotWaitForSlowBD(t *testing.T) {
 	}
 	if len(cards) != 1 || !cards[0].Loading {
 		t.Fatalf("expected one loading card, got %+v", cards)
+	}
+}
+
+func TestSnapshotCachedIsNonBlockingAndLoadsInBackground(t *testing.T) {
+	root := t.TempDir()
+	proj := filepath.Join(root, "Projects", "demo")
+	if err := os.MkdirAll(filepath.Join(proj, ".beads"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(proj, ".beads", "metadata.json"), []byte(`{}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(root, "slow-bd")
+	calls := filepath.Join(root, "calls.log")
+	script := `#!/bin/sh
+echo "$*" >> "` + calls + `"
+case "$*" in
+  *" list --json --all --limit 0"*) sleep 0.15; echo '[{"id":"p-1","title":"One","status":"open","priority":1,"issue_type":"task"}]' ;;
+  *" status --json"*) echo '{"schema_version":1,"summary":{"total_issues":1,"open_issues":1,"ready_issues":1}}' ;;
+  *) echo '[]' ;;
+esac
+`
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	reg, err := projects.Open(filepath.Join(root, "registry.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := reg.Add(proj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := New(reg, bd.New(bin), []string{filepath.Join(root, "Projects")})
+
+	start := time.Now()
+	snap, err, loading := svc.SnapshotCached(p.ID)
+	if elapsed := time.Since(start); elapsed > 200*time.Millisecond {
+		t.Fatalf("SnapshotCached blocked for %v", elapsed)
+	}
+	if snap != nil || err != nil || !loading {
+		t.Fatalf("first state = snap %v err %v loading %v, want loading", snap, err, loading)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for snap == nil {
+		if time.Now().After(deadline) {
+			t.Fatal("background snapshot never completed")
+		}
+		time.Sleep(20 * time.Millisecond)
+		snap, err, _ = svc.SnapshotCached(p.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(snap.Issues) != 1 || snap.Issues[0].ID != "p-1" {
+		t.Fatalf("snapshot issues = %+v", snap.Issues)
+	}
+	logged, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(logged), " status ") || strings.Contains(string(logged), "list --json") != true {
+		t.Fatalf("snapshot bd calls = %q, want list only", logged)
 	}
 }

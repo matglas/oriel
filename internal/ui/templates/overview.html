@@ -1,4 +1,4 @@
-{{template "head" .}}{{template "topbar" .}}
+{{define "overview_content"}}
 {{$p := .Project}}
 <div class="crumbs"><a href="/">Projects</a> <span>/</span> <span>{{$p.Name}}</span></div>
 <div class="page-head">
@@ -129,4 +129,12 @@
     </section>
   </div>
 </div>
-{{template "foot" .}}
+{{end}}
+
+{{define "overview_region"}}
+<div id="page-content" data-page-content>
+{{template "overview_content" .}}
+</div>
+{{end}}
+
+{{template "head" .}}{{template "topbar" .}}{{template "overview_region" .}}{{template "foot" .}}

@@ -457,7 +457,10 @@ func renderPlist(r resolved) []byte {
 	writeKeyBool(&b, "RunAtLoad", true)
 	writeKeyBool(&b, "KeepAlive", true)
 	writeKeyInt(&b, "ThrottleInterval", 5)
-	writeKeyString(&b, "ProcessType", "Background")
+	// oriel serves a local interactive UI through bd subprocesses. Background
+	// classification throttles CPU and I/O, which makes bd calls time out under
+	// load; Interactive matches the app-like latency the UI expects.
+	writeKeyString(&b, "ProcessType", "Interactive")
 	writeKeyString(&b, "LimitLoadToSessionType", "Aqua")
 	writeKeyString(&b, "WorkingDirectory", r.home)
 	writeKeyString(&b, "StandardOutPath", r.stdoutLog)
